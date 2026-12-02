@@ -1,0 +1,40 @@
+@import url("https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap");
+
+:root {
+  --font-body: "Inter", -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  --font-display: var(--font-body);
+}
+
+html,
+body {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-variant-ligatures: contextual;
+  font-kerning: normal;
+}
+
+:root body,
+:root button,
+:root input,
+:root select,
+:root textarea,
+:root code,
+:root pre,
+:root kbd,
+:root samp,
+:root .brand-mark,
+:root .brand b,
+:root .welcome h1,
+:root .kpi-value,
+:root .card-heading h2,
+:root .card-heading select,
+:root .chart-summary strong,
+:root .search-box input,
+:root .modal-card h2,
+:root .mobile-brand,
+:root .enhance-actions button,
+:root .record-action,
+:root .editor-grid input,
+:root .editor-grid select {
+  font-family: var(--font-body);
+}

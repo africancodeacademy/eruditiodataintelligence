@@ -1,0 +1,133 @@
+.register-dialog{width:min(1560px,calc(100vw - 32px));max-width:none;height:94vh;padding:0;border:0;border-radius:14px;background:#fff;overflow:hidden}
+.register-dialog::backdrop{background:#10182899}
+.register-header{display:flex;justify-content:space-between;align-items:center;padding:16px 24px;border-bottom:1px solid #ddd}
+.register-header h2{margin:0;font:600 20px Arial}
+.register-close{border:0;background:none;font-size:28px;cursor:pointer}
+.register-toolbar{display:flex;justify-content:flex-end;padding:10px 24px}
+.register-toolbar{align-items:center;gap:16px;flex-wrap:wrap}
+.register-signature-tools{display:flex;align-items:center;gap:8px;font:12px Arial;color:#667085}
+.register-signature-upload,.register-signature-tools button{padding:6px 10px;border:1px solid #d0d5dd;border-radius:5px;background:#fff;color:#344054;font:12px Arial;cursor:pointer}
+.register-sheet .register-top>label:last-child{flex-wrap:wrap;align-content:center;gap:5px}
+.register-sheet .register-top .register-signature-image{display:block;width:100%;height:42px;object-fit:contain;object-position:left center;padding:0 8px}
+.register-sheet .register-top .register-signature-image[hidden],.register-sheet .register-top input[hidden]{display:none!important}
+.register-bulk-employment{display:flex;align-items:center;gap:8px;font:12px Arial;color:#344054;margin-right:auto}
+.register-bulk-employment select{height:30px;padding:4px 24px 4px 8px;border:1px solid #d0d5dd;border-radius:5px;background:#fff;color:#222;font:12px Arial;outline:none!important;box-shadow:none!important}
+.register-dialog .register-bulk-employment select{display:flex;align-items:center;min-width:155px;line-height:20px;appearance:none;background-color:#fff;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='m3 4.5 3 3 3-3' fill='none' stroke='%2398a2b3' stroke-width='.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 8px center;background-size:12px 12px;padding-right:28px}
+.register-dialog .register-bulk-employment select::picker-icon{display:none}
+@supports(appearance:base-select){.register-dialog .register-bulk-employment select,.register-dialog .register-bulk-employment select::picker(select){appearance:base-select}}
+.register-dialog .register-bulk-employment option{font:12px Arial;color:#222;background:#fff}
+.register-dialog .register-bulk-employment option:hover,.register-dialog .register-bulk-employment option:checked,.register-dialog .register-bulk-employment option:focus{background:#fcfcfc!important;color:#222!important}
+@supports(appearance:base-select){.register-bulk-employment select,.register-bulk-employment select::picker(select){appearance:base-select}.register-bulk-employment select::picker-icon{color:#98a2b3}.register-bulk-employment select::picker(select){border:1px solid #d0d5dd;border-radius:5px;background:white}.register-bulk-employment option{padding:6px 9px}.register-bulk-employment option::checkmark{display:none}.register-bulk-employment option:hover,.register-bulk-employment option:focus,.register-bulk-employment option:checked{background:#fcfcfc;color:#222}}
+.register-print{background:#176b53;color:white;border:0;border-radius:7px;padding:10px 14px;cursor:pointer}
+.register-scroll{height:calc(100% - 115px);overflow:auto;background:#f4f5f6;padding:16px}
+.register-scale{position:relative;width:100%;background:white}
+.register-dialog .register-sheet,.register-dialog .register-sheet *{box-sizing:border-box!important;font-family:Arial,sans-serif!important;letter-spacing:normal!important;box-shadow:none!important}
+.register-dialog .register-sheet{position:absolute;top:0;left:0;width:1523.08px!important;height:1176.92px!important;margin:0!important;padding:0!important;background:#fff!important;color:#000!important;transform-origin:top left}
+.register-sheet .register-top{position:absolute;left:51.92px;top:92.3px;width:1270.36px;height:93.95px;display:grid;grid-template-columns:289.43px 333.05px 345.76px 302.12px;border:1.85px solid #000}
+.register-sheet .register-top>*{margin:0!important;padding:0 5px!important;display:flex;align-items:center;border-right:1.85px solid black;font-size:11.077px!important;font-weight:700!important;white-space:nowrap}
+.register-sheet .register-top>*:last-child{border-right:0}
+.register-sheet .register-top strong{font-family:'Arial Black',Arial,sans-serif!important;font-size:12px!important;font-weight:900!important}
+.register-sheet input{min-width:0!important;margin:0!important;padding:0 3px!important;color:black!important;background:transparent!important;border:0!important;border-radius:0!important;outline:0;font:11px Arial!important;height:22px}
+.register-sheet .register-top input{flex:1;width:0}
+body .register-dialog .register-sheet .register-top select {
+  appearance: none;
+  padding-right: 18px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='m3 4.5 3 3 3-3' fill='none' stroke='%2398a2b3' stroke-width='.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-position: right 3px center;
+  background-repeat: no-repeat;
+  background-size: 12px 12px;
+}
+body .register-dialog .register-top select::picker-icon { display: none; }
+@supports(appearance:base-select){body .register-dialog .register-sheet .register-top select{appearance:base-select}}
+@media print{body .register-dialog .register-sheet .register-top select{background-image:none}}
+.register-dialog .register-sheet .register-top select{flex:1;min-width:0;width:0;height:22px;padding:0 16px 0 6px;border:0!important;background:transparent;color:#000;font:11px Arial!important;outline:none!important;box-shadow:none!important}
+@supports(appearance:base-select){.register-dialog .register-top select,.register-dialog .register-top select::picker(select){appearance:base-select}.register-dialog .register-top select{display:flex;align-items:center}.register-dialog .register-top select::picker-icon{color:#98a2b3;font-size:9px}.register-dialog .register-top option::checkmark{display:none}.register-dialog .register-top select::picker(select){background:#fff;border:1px solid #d0d5dd;border-radius:4px}.register-dialog .register-top option{padding:5px 8px;font:11px Arial;color:#222}.register-dialog .register-top option:hover,.register-dialog .register-top option:checked,.register-dialog .register-top option:focus{background:#fcfcfc;color:#222}}
+.register-absa{position:absolute;left:1356px;top:102px;width:75px;height:75px;display:grid;place-items:center;border-radius:50%;background:#e4003b;color:white;font:bold 30px Arial;outline:2px solid #e4003b;outline-offset:3px;border:3px solid white}
+.register-meta{position:absolute;left:51.92px;top:186.25px;width:1418.54px;height:88px;border:1.85px solid black;border-top:0}
+.register-meta>label{position:absolute;display:flex;align-items:center;font-size:11.077px;font-weight:700;gap:2px;height:22px}
+.register-meta>label>input{flex:1;width:0;border-bottom:1px solid black!important}
+.reg-venue{left:5px;top:22px;width:616px}.reg-date{left:623px;top:22px;width:343px}.reg-town{left:968px;top:22px;width:398px}
+.reg-municipality{left:5px;top:55px;width:616px}.reg-province{left:623px;top:55px;width:400px}
+.register-dialog .register-sheet .reg-province select{flex:1;min-width:0;height:22px;padding:0 18px 0 7px;border:0;border-bottom:1px solid #000;border-radius:0;background-color:transparent;color:#000;font:11px Arial!important;outline:none!important;box-shadow:none!important;appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='m3 4.5 3 3 3-3' fill='none' stroke='%2398a2b3' stroke-width='.8'/%3E%3C/svg%3E");background-position:right 3px center;background-repeat:no-repeat}
+@supports(appearance:base-select){.register-dialog .register-sheet .reg-province select,.register-dialog .register-sheet .reg-province select::picker(select){appearance:base-select}.register-dialog .reg-province select{display:flex;align-items:center}.register-dialog .reg-province select::picker-icon,.register-dialog .reg-province option::checkmark{display:none}.register-dialog .reg-province select::picker(select){background:#fff;border:1px solid #d0d5dd;border-radius:4px}.register-dialog .reg-province option{padding:5px 8px;font:11px Arial;color:#222}.register-dialog .reg-province option:hover,.register-dialog .reg-province option:checked,.register-dialog .reg-province option:focus{background:#fcfcfc!important;color:#222!important}}
+@media print{.register-dialog .register-sheet .reg-province select{background-image:none}}
+.register-meta .reg-session{left:1031px;top:47px;width:201px;height:30px;border:1.85px solid black;padding:2px 6px;font-size:10px;font-weight:400}
+.register-meta .reg-session input{border:0!important}
+.reg-area{position:absolute;left:1280px;top:47px;width:95px;height:30px;border:1.85px solid black}
+.register-sheet .register-table{position:absolute;left:51.92px;top:273.96px;width:1418.54px!important;min-width:0!important;margin:0!important;table-layout:fixed!important;border-collapse:collapse!important;border:1.85px solid black!important}
+.register-sheet .register-table th,.register-sheet .register-table td{padding:0!important;margin:0!important;color:#000!important;border:1px solid black!important;background:transparent!important;text-align:center!important;vertical-align:middle!important;letter-spacing:0!important;overflow:hidden}
+.register-sheet .register-table thead tr,.register-sheet .register-table thead th{height:61.64px!important;font-size:9.923px!important;line-height:12px!important;font-weight:700!important}
+.register-sheet .register-table thead th:nth-child(7){font-size:8.5px!important}
+.register-sheet hr{margin:2px 0;border:0;border-top:1px solid black}
+.register-sheet .register-table tbody tr,.register-sheet .register-table tbody th,.register-sheet .register-table tbody td{height:23.08px!important;font-size:9.923px!important;line-height:1!important}
+.register-sheet .register-table td>input{display:block;width:100%!important;height:21px!important}
+.register-cell-id{background-image:repeating-linear-gradient(to right,transparent 0,transparent calc(100% / 13 - 1px),black calc(100% / 13 - 1px),black calc(100% / 13))!important}
+.register-cell-contact{background-image:repeating-linear-gradient(to right,transparent 0,transparent calc(100% / 11 - 1px),black calc(100% / 11 - 1px),black calc(100% / 11))!important}
+.register-sheet .register-table td.register-cell-id,.register-sheet .register-table td.register-cell-contact{background-image:inherit}
+.register-sheet .register-table td.register-cell-id{background:repeating-linear-gradient(to right,transparent 0,transparent calc(100% / 13 - 1px),#000 calc(100% / 13 - 1px),#000 calc(100% / 13))!important}
+.register-sheet .register-table td.register-cell-contact{background:repeating-linear-gradient(to right,transparent 0,transparent calc(100% / 11 - 1px),#000 calc(100% / 11 - 1px),#000 calc(100% / 11))!important}
+.register-choices{display:flex;width:100%;height:100%}
+.register-choices label{position:relative;display:grid;place-items:center;flex:1;min-width:0;border-right:1px solid black;font-size:9.923px;font-weight:400;color:#888;cursor:pointer}
+.register-choices label:last-child{border-right:0}
+.register-sheet .register-choices input{position:absolute;opacity:0;width:100%;height:100%;inset:0;cursor:pointer}
+.register-choices input:checked+span{color:black;font-weight:bold;text-decoration:underline}
+body .register-dialog .register-sheet input:focus,body .register-dialog .register-sheet input:focus-visible{outline:none!important;outline-offset:0!important;box-shadow:none!important}
+.register-sheet .register-cell-id,.register-sheet .register-cell-contact{position:relative}
+.register-sheet .register-digits{position:absolute;inset:0;display:flex;width:100%;height:100%;align-items:stretch}
+.register-sheet .register-digits input{flex:1;width:0!important;min-width:0!important;height:100%!important;text-align:center;padding:0!important;border-right:1px solid #000!important}
+.register-sheet .register-digits input:last-child{border-right:0!important}
+.register-sheet .register-table td.register-cell-contact{background:transparent!important}
+.register-sheet .register-table td.register-cell-id{background:transparent!important}
+.register-id-invalid{background:#fff0f0}
+.register-validation{margin:0 auto 0 0;color:#b42318;font:13px Arial;align-self:center}
+.register-dialog .register-sheet .register-cell-employment select{display:block;width:100%;min-width:0;height:21px;margin:0;padding:0 2px;border:0!important;border-radius:0;background:transparent;color:#000;font:11px Arial!important;outline:none!important;box-shadow:none!important}
+@media print{.register-dialog .register-sheet .register-cell-employment select{appearance:none}}
+.register-dialog .register-sheet .register-cell-employment select{appearance:none;padding-right:17px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='m3 4.5 3 3 3-3' fill='none' stroke='%2398a2b3' stroke-width='.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");background-position:right 3px center;background-repeat:no-repeat;background-size:12px 12px}
+@media print{.register-dialog .register-sheet .register-cell-employment select{background-image:none;padding-right:2px}}
+body .register-dialog .register-sheet .register-cell-employment select:focus,
+body .register-dialog .register-sheet .register-cell-employment select:focus-visible,
+body .register-dialog .register-sheet .register-cell-employment select:active {
+  outline: none !important;
+  box-shadow: none !important;
+  border: 0 !important;
+  background-color: transparent !important;
+  color: #000 !important;
+}
+.register-dialog .register-cell-employment option { background: #fff; color: #222; }
+.register-dialog .register-cell-employment option:checked,
+.register-dialog .register-cell-employment option:hover,
+.register-dialog .register-cell-employment option:focus { background: #f2f4f7 !important; color: #222 !important; }
+@supports (appearance: base-select) {
+  .register-dialog .register-sheet .register-cell-employment select,
+  .register-dialog .register-sheet .register-cell-employment select::picker(select) { appearance: base-select; }
+  .register-dialog .register-cell-employment select::picker-icon { display: none; }
+  .register-dialog .register-cell-employment select::picker(select) { border: 1px solid #d0d5dd; background: #fff; color: #222; border-radius: 4px; }
+  .register-dialog .register-cell-employment option { padding: 5px 8px; font: 11px Arial; }
+  .register-dialog .register-cell-employment option::checkmark { display: none; }
+}
+.register-dialog .register-cell-employment option:checked,
+.register-dialog .register-cell-employment option:hover,
+.register-dialog .register-cell-employment option:focus { background: #fcfcfc !important; color: #222 !important; }
+body .register-dialog .register-sheet .register-cell-employment select {
+  display: flex;
+  align-items: center;
+  padding: 0 18px 0 7px !important;
+  line-height: 21px !important;
+}
+.register-sheet .register-note{position:absolute;top:1086px;left:52px;width:1418px;margin:0!important;text-align:center;font:italic 10px Arial!important;color:black}
+@media print{
+@page register-page{size:A4 landscape;margin:0}
+body.register-printing{page:register-page}
+body.register-printing>*:not(.register-dialog){display:none!important}
+body.register-printing .register-dialog{position:absolute!important;inset:0!important;width:100%!important;max-height:none!important;height:auto!important;overflow:visible!important;margin:0!important;padding:0!important;border-radius:0!important}
+body.register-printing .register-header,body.register-printing .register-toolbar{display:none!important}
+body.register-printing .register-scroll{height:auto!important;overflow:visible!important;padding:0!important;background:white}
+body.register-printing .register-scale{height:100vh!important}
+body.register-printing .register-dialog .register-sheet{transform:scale(.72)!important}
+body.register-printing{width:297mm!important;height:209mm!important;min-height:0!important;margin:0!important;padding:0!important;overflow:hidden!important}
+body.register-printing .register-dialog{position:fixed!important;inset:0!important;width:297mm!important;height:209mm!important;max-width:none!important;max-height:none!important;overflow:hidden!important;border:0!important;box-shadow:none!important}
+body.register-printing .register-scroll,body.register-printing .register-scale{position:static!important;width:100%!important;height:100%!important;overflow:hidden!important;padding:0!important;margin:0!important}
+body.register-printing .register-dialog .register-sheet{position:absolute!important;left:0!important;top:0!important;transform-origin:0 0!important;transform:translate(var(--register-print-x,0px),var(--register-print-y,0px)) scale(var(--register-print-scale,.7))!important;break-inside:avoid!important;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+body.register-printing .register-sheet select{appearance:none!important;background-image:none!important}
+}
+

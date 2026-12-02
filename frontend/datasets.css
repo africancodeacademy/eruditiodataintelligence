@@ -1,0 +1,325 @@
+.workspace {
+  min-width: 0;
+}
+
+.dataset-builder { display: grid; gap: 16px; color: #344054; }
+.dataset-builder > p { margin: 0; color: #667085; line-height: 1.5; }
+.dataset-builder label { display: grid; gap: 7px; color: #344054; font-size: 12px; font-weight: 600; }
+.dataset-builder input, .dataset-builder select { width: 100%; border: 1px solid #d0d5dd; border-radius: 8px; padding: 10px 11px; color: #101828; background: #fff; font: 400 13px Inter, sans-serif; }
+.dataset-builder input:focus, .dataset-builder input:focus-visible, .dataset-builder select:focus, .dataset-builder select:focus-visible { border-color: #98a2b3 !important; outline: 2px solid #98a2b3 !important; outline-offset: 0; box-shadow: none; }
+.dataset-builder fieldset { display: grid; gap: 10px; margin: 0; padding: 14px; border: 1px solid #eaecf0; border-radius: 10px; }
+.dataset-builder legend { padding: 0 5px; color: #667085; font-size: 11px; font-weight: 700; }
+.builder-choice { display: grid!important; grid-template-columns: 18px 1fr; align-items: center; gap: 8px!important; font-weight: 500!important; }
+.builder-choice select { grid-column: 2; }
+.builder-choice input[type="radio"] { width: 16px; accent-color: #344054; }
+.dataset-builder-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.dataset-builder-heading b, .dataset-builder-heading small { display: block; }
+.dataset-builder-heading b { color: #101828; font-size: 14px; }
+.dataset-builder-heading small { margin-top: 3px; color: #667085; font-size: 11px; font-weight: 400; }
+.builder-field-list, .builder-records { display: grid; gap: 8px; max-height: 240px; overflow: auto; padding: 2px; }
+.builder-field-row { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center; }
+.builder-field-row input { min-width: 0; }
+.builder-records { max-height: 300px; }
+.builder-record-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)) auto; gap: 8px; align-items: end; padding: 10px; border: 1px solid #eaecf0; border-radius: 8px; background: #f9fafb; }
+.builder-record-row label { font-size: 10px; }
+.builder-remove-record, .builder-remove-field { white-space: nowrap; }
+.dataset-builder-status, .dataset-builder-error { margin: 0; color: #667085; font-size: 12px; }
+.dataset-builder-error { color: #b42318; }
+@media (max-width: 650px) { .builder-record-row { grid-template-columns: 1fr 1fr; } .builder-remove-record { grid-column: 1 / -1; justify-self: start; } }
+
+#datasetSelector {
+  width: min(360px, 100%);
+  min-width: 0;
+  padding: 8px 12px;
+  background: #fff;
+  color: #344054;
+  border: 1px solid #d0d5dd;
+  border-radius: 8px;
+  font: 500 12px/18px var(--font-body);
+}
+
+.dataset-picker {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 24px;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.breadcrumbs strong {
+  overflow-wrap: anywhere;
+}
+
+#datasetStatus,
+#datasetImportError {
+  color: #b42318;
+  font-size: 12px;
+}
+
+#datasetStatus:empty,
+#datasetImportError:empty {
+  display: none;
+}
+
+#datasetImportForm label {
+  display: block;
+  margin: 12px 0;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+#datasetImportForm label[hidden] {
+  display: none;
+}
+
+#datasetImportForm :is(select, input) {
+  display: block;
+  width: 100%;
+  padding: 8px 10px;
+  margin-top: 6px;
+  border: 1px solid #d0d5dd;
+  border-radius: 8px;
+  background: #fff;
+  color: #344054;
+  font: 400 12px/18px var(--font-body);
+}
+
+#importModal .modal-card {
+  width: min(720px, calc(100% - 32px)) !important;
+  max-width: 720px;
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
+  padding: 22px;
+}
+
+#importModal .import-create-dataset { position: absolute; right: 18px; bottom: 18px; z-index: 2; display: block; margin: 0; color: #344054; background: #fff; }
+#importModal .import-create-dataset:hover { background: #f8fafc; }
+
+#importModal .dropzone {
+  padding: 18px;
+  gap: 5px;
+}
+
+#datasetImportForm {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 14px;
+  margin-top: 12px;
+}
+
+#datasetImportForm > label {
+  margin: 0;
+}
+
+#datasetImportForm > p,
+#columnMapping {
+  grid-column: 1 / -1;
+}
+
+#datasetImportForm > p {
+  margin: 0;
+  line-height: 1.4;
+}
+
+#columnMapping {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-content: start;
+  gap: 8px 14px;
+  max-height: 300px;
+  overflow: auto;
+  padding: 2px 2px 4px 0;
+}
+
+#columnMapping h3,
+#columnMapping p {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+#columnMapping h3 {
+  color: #101828;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+#columnMapping p {
+  color: #667085;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+#columnMapping label {
+  min-width: 0;
+  margin: 0;
+  font-size: 11px;
+}
+
+#columnMapping select {
+  margin-top: 4px !important;
+  padding-top: 6px !important;
+  padding-bottom: 6px !important;
+}
+
+#columnMapping select[aria-invalid="true"] {
+  border-color: #b42318;
+}
+
+#datasetImportError {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+#submitDatasetImport {
+  justify-self: end;
+  margin-top: 2px;
+}
+
+@media (max-width: 640px) {
+  #importModal .modal-card {
+    padding: 18px;
+  }
+
+  #datasetImportForm,
+  #columnMapping {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  #columnMapping h3,
+  #columnMapping p,
+  #datasetImportForm > p,
+  #columnMapping,
+  #datasetImportError {
+    grid-column: 1;
+  }
+}
+
+#submitDatasetImport:disabled {
+  opacity: .5;
+  cursor: not-allowed;
+}
+
+.import-progress-dialog {
+  width: min(440px, calc(100% - 32px));
+  box-sizing: border-box;
+  padding: 24px;
+  border: 1px solid #d0d5dd;
+  border-radius: 12px;
+  background: #fff;
+  color: #101828;
+  font-family: var(--font-body);
+  box-shadow: 0 16px 40px #10182833;
+}
+
+.import-progress-dialog::backdrop {
+  background: #10182880;
+}
+
+.import-progress-dialog h2 {
+  margin: 0 0 12px;
+  font-size: 20px;
+}
+
+.import-progress-dialog p {
+  margin: 8px 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.import-progress-status {
+  font-weight: 600;
+}
+
+.import-progress-bar {
+  display: block;
+  width: 100%;
+  height: 12px;
+  margin: 16px 0 8px;
+  accent-color: var(--eruditio-green-dark);
+}
+
+.import-progress-detail {
+  color: #475467;
+}
+
+.import-progress-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 20px;
+}
+
+.import-progress-actions button {
+  padding: 8px 12px;
+  border: 1px solid #d0d5dd;
+  border-radius: 6px;
+  background: #fff;
+  color: #101828;
+  cursor: pointer;
+}
+
+#datasetSelector,
+#datasetImportForm select {
+  appearance: none;
+  padding-right: 40px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23667085' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+  background-size: 16px;
+  text-overflow: ellipsis;
+}
+
+#datasetSelector:focus-visible,
+#datasetImportForm select:focus-visible {
+  outline: 2px solid #98a2b3;
+  outline-offset: 2px;
+}
+
+@supports (appearance: base-select) {
+  #datasetSelector,
+  #datasetImportForm select,
+  #datasetSelector::picker(select),
+  #datasetImportForm select::picker(select) {
+    appearance: base-select;
+  }
+
+  #datasetSelector::picker-icon,
+  #datasetImportForm select::picker-icon {
+    display: none;
+  }
+
+  #datasetSelector::picker(select),
+  #datasetImportForm select::picker(select) {
+    margin-top: 6px;
+    padding: 4px;
+    border: 1px solid #eaecf0;
+    border-radius: 8px;
+    background: #fff;
+    color: #344054;
+    font: 400 12px/18px var(--font-body);
+    box-shadow: 0 4px 12px #1018281a;
+    max-height: min(280px, 50dvh);
+    overflow: auto;
+  }
+
+  #datasetSelector option,
+  #datasetImportForm select option {
+    padding: 8px 12px;
+    border-radius: 4px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  #datasetSelector option:is(:hover, :focus, :checked),
+  #datasetImportForm select option:is(:hover, :focus, :checked) {
+    background: #fff;
+    color: #344054;
+  }
+
+  #datasetSelector option::checkmark,
+  #datasetImportForm select option::checkmark {
+    display: none;
+  }
+}

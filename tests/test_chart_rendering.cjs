@@ -1,0 +1,54 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const source = fs.readFileSync(path.join(__dirname, '..', 'frontend', 'assistant.js'), 'utf8');
+const start = source.indexOf('  function escapeText(');
+const end = source.indexOf('  const style = document.createElement', start);
+assert.ok(start !== -1 && end > start);
+const context = vm.createContext({ chartColors: ['#258e70', '#f07024', '#d2a42c'] });
+vm.runInContext(source.slice(start, end), context);
+const render = chart => context.renderStructuredChart(JSON.stringify(chart));
+const base = { title: 'Test', labels: ['A', 'B'], series: [{ name: 'Records', values: [2, 4] }] };
+
+for (const type of ['line', 'area', 'bar', 'histogram']) {
+  const result = render({ ...base, type });
+  assert.ok(result && result.includes('Chart data'), type);
+  assert.ok(result.includes('<td>2</td>') && result.includes('<td>4</td>'), type);
+}
+const stacked = render({ ...base, type: 'stacked-bar', series: [...base.series, { name: 'Other', values: [3, 1] }] });
+assert.ok(stacked.includes('Scale: 0–5'));
+assert.ok(stacked.includes('<td>3</td>'));
+const scatter = render({ type: 'scatter', title: 'Scatter', series: [{ name: 'Pairs', points: [{ x: -1, y: 4 }, { x: 2, y: 6 }] }] });
+assert.ok(scatter.includes('<td>-1</td>') && scatter.includes('<td>6</td>'));
+const donut = render({ type: 'donut', title: 'Donut', labels: ['A', 'B'], values: [2, 4] });
+assert.ok(donut.includes('r="52"') && donut.includes('33.3%'));
+assert.equal(render({ ...base, type: 'line', series: [{ name: 'Bad', values: [2] }] }), null);
+assert.equal(render({ ...base, type: 'histogram', series: [{ name: 'Bad', values: [-1, 2] }] }), null);
+assert.equal(render({ type: 'scatter', title: 'Bad', series: [{ name: 'Bad', points: [{ x: '1', y: 2 }] }] }), null);
+assert.equal(render({ type: 'donut', title: 'Bad', labels: ['A'], values: [0] }), null);
+const escaped = render({ ...base, type: 'line', labels: ['<img src=x>', 'B'] });
+assert.ok(escaped.includes('&lt;img src=x&gt;') && !escaped.includes('<img src=x>'));
+const mermaid = context.renderMarkdown('```mermaid\nxychart-beta\nx-axis ["A", "B"]\nline [2, 4]\n```');
+assert.ok(mermaid.includes('assistant-plot'));
+const invalid = context.renderMarkdown('```eruditio-chart\n{"type":"line"}\n```');
+assert.ok(invalid.includes('assistant-chart-warning'));
+const table = context.renderMarkdown('| Measure | Records reported | Average |\n|---|---:|:---:|\n| Pre-assessment | 2,471 | 66.09% |\n| Post-assessment | 2,471 | 87.35% |');
+assert.ok(table.includes('<table class="assistant-table">'));
+assert.ok(table.includes('<th scope="col">Measure</th>'));
+assert.ok(table.includes('<td class="align-right">2,471</td>'));
+assert.ok(table.includes('<td class="align-center">66.09%</td>'));
+assert.ok(!table.includes('|---'));
+const safeTable = context.renderMarkdown('Name | Value\n--- | ---\n**Test** | A \\| B\n<img src=x> | `<script>`\n\nAfter table');
+assert.ok(safeTable.includes('<strong>Test</strong>'));
+assert.ok(safeTable.includes('A | B'));
+assert.ok(safeTable.includes('&lt;img src=x&gt;') && safeTable.includes('&lt;script&gt;'));
+assert.ok(!safeTable.includes('<img src=x>') && safeTable.includes('<p>After table</p>'));
+const ragged = context.renderMarkdown('| A | B |\n| --- | --- |\n| one |\n| two | three | ignored |\n# Next');
+assert.ok(ragged.includes('<td>one</td><td></td>'));
+assert.ok(ragged.includes('<td>two</td><td>three</td>'));
+assert.ok(!ragged.includes('ignored') && ragged.includes('<h1>Next</h1>'));
+assert.ok(context.renderMarkdown('```\n| A | B |\n| --- | --- |\n```').includes('<pre class="assistant-code-block">'));
+assert.ok(!context.renderMarkdown('A | B\nnot a separator\nC | D').includes('assistant-table'));
+console.log('Chart rendering tests passed');

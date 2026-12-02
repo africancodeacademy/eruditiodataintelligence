@@ -1,0 +1,15 @@
+# Do not send local learner records, uploads, credentials, logs or test artifacts
+# to Vercel deployments.
+.env
+.env.*
+!.env.example
+data/
+*.db
+*.db-shm
+*.db-wal
+*.log
+.venv/
+__pycache__/
+.pytest_cache/
+tmp*/
+pytest-cache-files-*/

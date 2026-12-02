@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in · Eruditio Data Intelligence</title>
+  <link rel="icon" type="image/png" href="/fav.png">
+  <link rel="stylesheet" href="/login.css?v=20261130-5">
+  <script src="/login.js?v=20261130-1" defer></script>
+</head>
+<body>
+  <main class="login-page">
+    <section class="login-card" aria-labelledby="formTitle">
+      <header class="login-intro">
+        <a class="brand" href="/" aria-label="Eruditio Data Intelligence home"><img src="/eruditio.png" alt="Eruditio"><span>Data Intelligence</span></a>
+        <div><h1 id="formTitle">Sign in</h1><p id="formIntro">Continue to your secure workspace</p></div>
+      </header>
+      <form id="loginForm" novalidate>
+        <div id="nameField" class="field" hidden><label for="displayName">Your name</label><input id="displayName" name="displayName" type="text" autocomplete="name"></div>
+        <div class="field"><label for="email">Email address</label><input id="email" name="email" type="email" autocomplete="username" required autofocus></div>
+        <div class="field"><label for="password">Password</label><div class="password-wrap"><input id="password" name="password" type="password" autocomplete="current-password" minlength="8" required><button id="togglePassword" class="toggle" type="button" aria-label="Show password">Show</button></div></div>
+        <p class="privacy-note">This is a protected workspace. Only authorised Eruditio users may continue.</p>
+        <p id="error" class="error" role="alert" aria-live="polite"></p>
+        <div class="form-actions"><span class="help-text">Need help? Contact your administrator.</span><button id="submit" class="submit" type="submit">Sign in</button></div>
+      </form>
+    </section>
+    <footer class="page-footer"><span>English (South Africa)</span><nav aria-label="Legal and support"><a href="/help.html">Help</a><a href="/privacy.html">Privacy</a><a href="/terms.html">Terms</a><a href="/about.html">About</a></nav></footer>
+  </main>
+</body>
+</html>

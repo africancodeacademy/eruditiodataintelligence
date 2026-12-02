@@ -1,0 +1,460 @@
+(() => {
+  // Keep dynamically created dropdowns ordered without changing their values.
+  const dropdownCollator = new Intl.Collator('en', {sensitivity:'base',numeric:true});
+  const sortDropdown = select => {
+    if (select.closest('.record-calendar')) return;
+    const value = select.value;
+    const index = select.selectedIndex;
+    const sortGroup = parent => {
+      const options = [...parent.children].filter(node => node.tagName === 'OPTION');
+      const prompts = options.filter(option => option.value === '' || option.disabled);
+      const actions = options.filter(option => option.value === '__new__');
+      const choices = options.filter(option => !prompts.includes(option) && !actions.includes(option)).sort((a,b)=>dropdownCollator.compare(a.textContent.trim(),b.textContent.trim()));
+      const ordered = [...prompts,...choices,...actions];
+      if (ordered.some((option,position)=>option !== options[position])) ordered.forEach(option=>parent.append(option));
+    };
+    sortGroup(select);
+    select.querySelectorAll('optgroup').forEach(sortGroup);
+    if (index === -1) select.selectedIndex = -1;
+    else select.value = value;
+  };
+  const sortDropdowns = () => document.querySelectorAll('select').forEach(sortDropdown);
+  const dropdownObserver = new MutationObserver(sortDropdowns);
+  dropdownObserver.observe(document.documentElement,{childList:true,subtree:true,characterData:true});
+  sortDropdowns();
+  let selected = 'default';
+  let datasets = [];
+  const selector = document.createElement('select');
+  selector.id = 'datasetSelector';
+  selector.setAttribute('aria-label', 'Selected dataset');
+  selector.disabled = true;
+  const workspace = document.querySelector('.workspace');
+  const picker = document.createElement('label');
+  picker.className = 'dataset-picker';
+  picker.textContent = 'Dataset';
+  picker.append(selector);
+  document.querySelector('.welcome').before(picker);
+  const deleteDatasetButton = document.createElement('button');
+  deleteDatasetButton.type = 'button';
+  deleteDatasetButton.id = 'deleteDatasetBtn';
+  deleteDatasetButton.className = 'secondary-btn danger';
+  deleteDatasetButton.textContent = 'Delete dataset';
+  const status = document.createElement('p');
+  status.id = 'datasetStatus';
+  status.setAttribute('role', 'status');
+  picker.after(status);
+  const readJSON = async (url, options) => {
+    const response = await fetch(url, options);
+    if (!response.ok) {
+      const error = await response.json();
+      throw Error(typeof error.detail === 'string' ? error.detail : `Request failed (${response.status})`);
+    }
+    return response.json();
+  };
+  window.selectedDataset = () => selected;
+  window.datasetName = () => datasets.find(dataset => dataset.id === selected)?.name || '';
+  window.datasetUrl = (path, id = selected) => {
+    const url = new URL(path, location.origin);
+    url.searchParams.set('dataset_id', id);
+    return url.pathname + url.search;
+  };
+  window.datasetRequest = async (path, options, id) => {
+    await window.datasetReady;
+    return readJSON(window.datasetUrl(path, id || selected), options);
+  };
+  const renderSelector = () => {
+    const user = window.authUser;
+    const assignedIds = user?.assigned_dataset_ids || (user?.assigned_dataset_id ? [user.assigned_dataset_id] : []);
+    const available = user?.role === 'data_capturer'
+      ? datasets.filter(dataset => assignedIds.includes(dataset.id))
+      : datasets;
+    selector.replaceChildren(...available.map(dataset => new Option(dataset.name, dataset.id)));
+    selector.value = selected;
+    selector.disabled = user?.role === 'data_capturer' && available.length < 2;
+    picker.hidden = user?.role === 'data_capturer' && available.length < 2;
+    document.querySelector('.breadcrumbs strong').textContent = window.datasetName();
+    workspace.querySelector('b').textContent = window.datasetName();
+    workspace.querySelector('small').textContent = 'Selected dataset';
+  };
+  const changeDataset = id => {
+    if (window.authUser?.role === 'data_capturer') {
+      const assigned = window.authUser.assigned_dataset_ids || [window.authUser.assigned_dataset_id].filter(Boolean);
+      if (!assigned.includes(id)) return;
+    }
+    selected = id;
+    renderSelector();
+    localStorage.setItem('eruditio.dataset', id);
+    document.dispatchEvent(new CustomEvent('datasetchange'));
+  };
+  window.datasetReady = readJSON('/api/datasets').then(items => {
+    datasets = items;
+    const assignedIds = window.authUser?.role === 'data_capturer'
+      ? window.authUser.assigned_dataset_ids || [window.authUser.assigned_dataset_id].filter(Boolean)
+      : [];
+    const saved = localStorage.getItem('eruditio.dataset');
+    selected = assignedIds.includes(saved) ? saved : assignedIds[0] || (items.some(item => item.id === saved) ? saved : 'default');
+    renderSelector();
+  }).catch(error => {
+    console.error('Could not load datasets', error);
+    status.textContent = 'Could not load datasets. Refresh to try again.';
+    throw error;
+  });
+  document.addEventListener('authuserchange', event => {
+    const user = event.detail?.user;
+    if (user?.role !== 'data_capturer') return;
+    window.datasetReady.then(() => {
+      const assignedIds = (user.assigned_dataset_ids || [user.assigned_dataset_id].filter(Boolean)).filter(id => datasets.some(dataset => dataset.id === id));
+      if (!assignedIds.length) return;
+      const saved = localStorage.getItem('eruditio.dataset');
+      const next = assignedIds.includes(saved) ? saved : assignedIds[0];
+      if (selected !== next) {
+        selected = next;
+        localStorage.setItem('eruditio.dataset', selected);
+        document.dispatchEvent(new CustomEvent('datasetchange'));
+      }
+      renderSelector();
+    }).catch(() => {});
+  });
+  selector.onchange = () => changeDataset(selector.value);
+  deleteDatasetButton.onclick = async () => {
+    await window.datasetReady;
+    if (datasets.length <= 1) { status.textContent = 'The last dataset cannot be deleted.'; return; }
+    const targetId = document.getElementById('importDataset')?.value || selected;
+    if (!targetId || targetId === '__new__') { status.textContent = 'Choose a dataset to delete.'; return; }
+    const target = datasets.find(dataset => dataset.id === targetId);
+    const name = target?.name || 'selected dataset';
+    if (!await window.confirmActionInPage(`Delete dataset “${name}” and all its records? This cannot be undone.`, 'Delete dataset')) return;
+    deleteDatasetButton.disabled = true;
+    try {
+      await readJSON(`/api/datasets/${encodeURIComponent(targetId)}`, {method:'DELETE'});
+      datasets = datasets.filter(dataset => dataset.id !== targetId);
+      if (selected === targetId) changeDataset(datasets[0].id);
+      else renderSelector();
+      document.querySelectorAll('select').forEach(dropdown => {
+        dropdown.querySelectorAll(`option[value="${CSS.escape(targetId)}"]`).forEach(option => option.remove());
+        if (dropdown.id === 'importDataset') dropdown.value = selected;
+      });
+      await window.load();
+    } catch (error) { status.textContent = error.message; }
+    finally { deleteDatasetButton.disabled = false; }
+  };
+
+  const splitNamesButton = document.createElement('button');
+  splitNamesButton.type = 'button';
+  splitNamesButton.className = 'secondary-btn';
+  splitNamesButton.id = 'splitNamesBtn';
+  splitNamesButton.textContent = 'Split names';
+  document.getElementById('cleanBtn').after(splitNamesButton);
+  splitNamesButton.onclick = async () => {
+    await window.datasetReady;
+    const datasetId = selected;
+    window.openUtility('Split names', '<p id="splitNamesDataset"></p><p>The last word becomes the surname; preceding words remain in the name column. This applies to learner and facilitator names only where the surname is empty. Existing surnames are not overwritten. Single-word names are left unchanged.</p><p>For example: Mary Jane Smith becomes name <b>Mary Jane</b> and surname <b>Smith</b>. Compound surnames may need manual correction using Edit record.</p><p id="splitNamesStatus" role="status">Checking records...</p><div class="editor-actions"><button type="button" class="secondary-btn" id="cancelSplitNames">Cancel</button><button type="button" class="primary-btn" id="applySplitNames" disabled>Split names</button></div>', 'DATA QUALITY');
+    document.getElementById('splitNamesDataset').textContent = `Selected dataset: ${window.datasetName()}`;
+    document.getElementById('cancelSplitNames').onclick = () => document.getElementById('utilityModal').classList.add('hidden');
+    const message = document.getElementById('splitNamesStatus');
+    const applyButton = document.getElementById('applySplitNames');
+    try {
+      const preview = await window.datasetRequest('/api/records/split-names', undefined, datasetId);
+      message.textContent = `${preview.records_to_split.toLocaleString()} records can be split: ${preview.learner_names.toLocaleString()} learner names and ${preview.facilitator_names.toLocaleString()} facilitator names. ${preview.single_word_names.toLocaleString()} single-word names will be left unchanged.`;
+      applyButton.disabled = !preview.records_to_split;
+    } catch (error) {
+      console.error('Could not preview name splitting', error);
+      message.textContent = `Could not check names: ${error.message}`;
+    }
+    applyButton.onclick = async () => {
+      if (selected !== datasetId) return;
+      applyButton.disabled = true;
+      message.textContent = 'Splitting names...';
+      try {
+        const result = await window.datasetRequest('/api/records/split-names', {method: 'POST'}, datasetId);
+        message.textContent = `Updated ${result.records_to_split.toLocaleString()} records: ${result.learner_names.toLocaleString()} learner names and ${result.facilitator_names.toLocaleString()} facilitator names split.`;
+        document.getElementById('cancelSplitNames').textContent = 'Close';
+        if (selected === datasetId) await window.load();
+      } catch (error) {
+        console.error('Could not split names', error);
+        message.textContent = `Could not split names: ${error.message}`;
+        applyButton.disabled = false;
+      }
+    };
+  };
+
+  const createDatasetButton = document.createElement('button');
+  createDatasetButton.type = 'button';
+  createDatasetButton.className = 'secondary-btn';
+  createDatasetButton.id = 'createDatasetBtn';
+  createDatasetButton.textContent = 'Create dataset';
+
+  const createDatasetFlow = () => {
+    const existingOptions = datasets.map(dataset => `<option value="${dataset.id}">${dataset.name.replaceAll('&','&amp;').replaceAll('<','&lt;')}</option>`).join('');
+    window.openUtility('Create a dataset', `<form id="createDatasetForm" class="dataset-builder" novalidate>
+      <p>Start with fields from an existing dataset or build a blank dataset from scratch.</p>
+      <label>Dataset name<input id="builderDatasetName" maxlength="120" required placeholder="e.g. Community Programme 2026"></label>
+      <fieldset><legend>Choose a template</legend><label class="builder-choice"><input type="radio" name="builderTemplate" value="existing" checked> Use fields from an existing dataset<select id="builderTemplateDataset">${existingOptions}</select></label><label class="builder-choice"><input type="radio" name="builderTemplate" value="blank"> Start from scratch</label></fieldset>
+      <div id="builderFields"><p class="dataset-builder-status">Loading fields…</p></div>
+      <div id="builderRecords" hidden></div><p id="builderError" class="dataset-builder-error" role="alert"></p>
+      <div class="editor-actions"><button type="button" class="secondary-btn" id="builderCancel">Cancel</button><button type="submit" class="primary-btn">Create dataset</button></div>
+    </form>`, 'DATASET SETUP');
+    const form = document.getElementById('createDatasetForm');
+    const fieldsBox = document.getElementById('builderFields');
+    const recordsBox = document.getElementById('builderRecords');
+    const error = document.getElementById('builderError');
+    const fieldNames = () => [...fieldsBox.querySelectorAll('[data-field-name]')].map(input => input.value.trim()).filter(Boolean);
+    const renderFields = (fields) => {
+      fieldsBox.innerHTML = `<div class="dataset-builder-heading"><div><b>Fields</b><small>Choose the columns you want to capture.</small></div><button type="button" class="secondary-btn" id="addBuilderField">+ Add field</button></div><div class="builder-field-list"></div>`;
+      const list = fieldsBox.querySelector('.builder-field-list');
+      const addField = value => { const row=document.createElement('div'); row.className='builder-field-row'; row.innerHTML=`<input data-field-name maxlength="80" value="${String(value||'').replaceAll('"','&quot;')}" placeholder="Field name"><button type="button" class="text-link builder-remove-field">Remove</button>`; list.append(row); };
+      fields.forEach(addField); fieldsBox.querySelector('#addBuilderField').onclick=()=>{ addField(''); renderRecords(); };
+      fieldsBox.addEventListener('click', event => { if(event.target.matches('.builder-remove-field')) event.target.closest('.builder-field-row').remove(); });
+    };
+    const renderRecords = () => {
+      const fields = fieldNames();
+      recordsBox.hidden = false;
+      recordsBox.innerHTML = `<div class="dataset-builder-heading"><div><b>Records</b><small>Add records manually. You can leave values blank.</small></div><button type="button" class="secondary-btn" id="addBuilderRecord">+ Add record</button></div><div class="builder-records"></div>`;
+      const list = recordsBox.querySelector('.builder-records');
+      const addRecord = () => { const row=document.createElement('div'); row.className='builder-record-row'; row.innerHTML=fields.map(field=>`<label>${field}<input data-record-field="${field.replaceAll('"','&quot;')}"></label>`).join('')+'<button type="button" class="text-link builder-remove-record">Remove</button>'; list.append(row); };
+      addRecord(); recordsBox.querySelector('#addBuilderRecord').onclick=addRecord;
+      recordsBox.addEventListener('click', event => { if(event.target.matches('.builder-remove-record')) event.target.closest('.builder-record-row').remove(); });
+    };
+    const loadTemplate = async () => { fieldsBox.innerHTML='<p class="dataset-builder-status">Loading fields…</p>'; recordsBox.hidden=true; if(document.querySelector('input[name="builderTemplate"]:checked').value==='blank'){ renderFields([]); return; } try { const rows=await window.datasetRequest('/api/records?limit=1',undefined,document.getElementById('builderTemplateDataset').value); const excluded=new Set(['id','dataset_id','import_id','validation_status','validation_errors','raw_json']); renderFields(Object.keys(rows[0]||{}).filter(key=>!excluded.has(key))); renderRecords(); } catch (e) { fieldsBox.innerHTML='<p class="dataset-builder-status">Could not load template fields.</p>'; } };
+    document.querySelectorAll('input[name="builderTemplate"]').forEach(input=>input.addEventListener('change',loadTemplate));
+    document.getElementById('builderTemplateDataset').addEventListener('change',loadTemplate);
+    fieldsBox.addEventListener('change',()=>{ if(!recordsBox.hidden) renderRecords(); });
+    document.getElementById('builderCancel').onclick=()=>document.getElementById('utilityModal').classList.add('hidden');
+    form.onsubmit=async event=>{ event.preventDefault(); error.textContent=''; const name=document.getElementById('builderDatasetName').value.trim(); const fields=[...new Set(fieldNames())]; if(!name||!fields.length){error.textContent='Enter a dataset name and at least one field.';return;} const rows=[...document.querySelectorAll('.builder-record-row')].map(row=>Object.fromEntries([...row.querySelectorAll('[data-record-field]')].map(input=>[input.dataset.recordField,input.value.trim()]))); const submit=form.querySelector('button[type="submit"]'); submit.disabled=true; try { const dataset=await readJSON('/api/datasets',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name})}); datasets.push(dataset); for(const row of rows) await readJSON(window.datasetUrl('/api/records',dataset.id),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(row)}); changeDataset(dataset.id); document.getElementById('utilityModal').classList.add('hidden'); await window.load(); } catch(e){ error.textContent=e.message; submit.disabled=false; } };
+    loadTemplate();
+  };
+
+  const importCard = document.querySelector('#importModal .modal-card');
+  createDatasetButton.classList.add('import-create-dataset');
+  importCard.prepend(createDatasetButton);
+  createDatasetButton.onclick = () => {
+    document.getElementById('importModal').classList.add('hidden');
+    createDatasetFlow();
+  };
+  importCard.insertAdjacentHTML('beforeend', '<form id="datasetImportForm" novalidate><label class="import-dataset-choice">Import into dataset<select id="importDataset" aria-label="Import destination"></select></label><label id="newDatasetLabel" hidden>New dataset name<input id="newDatasetName" maxlength="120" placeholder="e.g. Financial Education 2026"></label><p>Choose an Excel workbook, then review how its columns map to the learner dashboard.</p><div id="columnMapping"></div><p id="datasetImportError" role="alert"></p><button id="submitDatasetImport" class="primary-btn" type="submit" disabled>Import workbook</button></form>');
+  const importDatasetChoice = document.querySelector('.import-dataset-choice');
+  deleteDatasetButton.className = 'icon-btn danger';
+  deleteDatasetButton.setAttribute('aria-label','Delete selected dataset');
+  deleteDatasetButton.title = 'Delete selected dataset';
+  deleteDatasetButton.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6m4-6v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>';
+  importDatasetChoice?.append(deleteDatasetButton);
+  const progressDialog = document.createElement('dialog');
+  progressDialog.className = 'import-progress-dialog';
+  progressDialog.setAttribute('aria-labelledby', 'importProgressTitle');
+  progressDialog.innerHTML = '<h2 id="importProgressTitle">Import progress</h2><p class="import-progress-file"></p><p class="import-progress-status" role="status" aria-live="polite"></p><progress class="import-progress-bar" max="100" aria-label="Rows checked"></progress><p class="import-progress-detail"></p><div class="import-progress-actions"><button type="button" class="import-progress-retry" hidden>Check again</button><button type="button" class="import-progress-close">Continue in background</button></div>';
+  document.body.append(progressDialog);
+  const progressStatus = progressDialog.querySelector('.import-progress-status');
+  const progressBar = progressDialog.querySelector('.import-progress-bar');
+  const progressDetail = progressDialog.querySelector('.import-progress-detail');
+  const progressClose = progressDialog.querySelector('.import-progress-close');
+  const progressRetry = progressDialog.querySelector('.import-progress-retry');
+  let progressVersion = 0;
+  const setProgress = (message, detail = '', percent = null) => {
+    progressStatus.textContent = message;
+    progressDetail.textContent = detail;
+    if (percent === null) progressBar.removeAttribute('value');
+    else progressBar.value = percent;
+  };
+  progressClose.addEventListener('click', () => progressDialog.close());
+  const monitorImport = async (id, datasetId, version) => {
+    try {
+      const result = await window.datasetRequest(`/api/imports/${encodeURIComponent(id)}`, undefined, datasetId);
+      if (version !== progressVersion) return;
+      progressRetry.hidden = true;
+      if (result.status === 'completed') {
+        setProgress('Import complete', `${result.valid_rows.toLocaleString()} valid rows; ${result.rejected_rows.toLocaleString()} rejected or duplicate rows.`, 100);
+        progressClose.textContent = 'Close';
+        if (window.selectedDataset() === datasetId) await window.load();
+        return;
+      }
+      if (result.status === 'failed' || result.status === 'cancelled') {
+        setProgress(result.status === 'failed' ? 'Import failed' : 'Import cancelled', result.error || (result.status === 'failed' ? 'No error details were provided.' : 'The import was stopped.'));
+        progressClose.textContent = 'Close';
+        if (window.selectedDataset() === datasetId) await window.load();
+        return;
+      }
+      if (result.status !== 'processing') throw new Error(`Unknown import status: ${result.status}`);
+      const progress = result.progress;
+      if (!progress) {
+        setProgress('Progress unavailable', 'The server is not tracking this import. Check the import status or restart the import.');
+        progressRetry.hidden = false;
+        return;
+      }
+      if (progress.phase === 'checking' && progress.total_rows > 0) {
+        const percent = Math.floor(progress.processed_rows * 100 / progress.total_rows);
+        setProgress(`Checking rows: ${percent}%`, `${progress.processed_rows.toLocaleString()} of ${progress.total_rows.toLocaleString()} rows checked.`, percent);
+      } else if (progress.phase === 'saving') {
+        setProgress('Saving records', 'Rows have been checked. The import is not complete until saving finishes.');
+      } else {
+        setProgress(progress.phase === 'checking' ? 'Checking rows' : 'Reading workbook', 'Preparing the import.');
+      }
+      setTimeout(() => monitorImport(id, datasetId, version), 750);
+    } catch (error) {
+      if (version !== progressVersion) return;
+      console.error('Could not check import progress', error);
+      setProgress('Could not check import progress', `${error.message}. The import may still be running.`);
+      progressRetry.hidden = false;
+    }
+  };
+  let file = null, preview = null, busy = false, previewVersion = 0;
+  const destination = document.getElementById('importDataset');
+  const errorBox = document.getElementById('datasetImportError');
+  const submit = document.getElementById('submitDatasetImport');
+  const validateMappings = (showMissing = false) => {
+    const selects = [...document.querySelectorAll('#columnMapping select')];
+    const byTarget = new Map();
+    for (const select of selects) {
+      select.removeAttribute('aria-invalid');
+      select.removeAttribute('aria-describedby');
+      if (!select.value) continue;
+      if (!byTarget.has(select.value)) byTarget.set(select.value, []);
+      byTarget.get(select.value).push(select);
+    }
+    const conflicts = [...byTarget.entries()].filter(([, controls]) => controls.length > 1);
+    for (const [, controls] of conflicts) {
+      for (const control of controls) {
+        control.setAttribute('aria-invalid', 'true');
+        control.setAttribute('aria-describedby', 'datasetImportError');
+      }
+    }
+    const missing = preview.required.filter(field => !byTarget.has(field));
+    const messages = conflicts.map(([field, controls]) =>
+      `${field.replaceAll('_', ' ')} is mapped from: ${controls.map(control => `“${control.dataset.source}”`).join(', ')}.`);
+    if (conflicts.length) messages.push('Choose one column for each field; set the others to “Keep as an extra column” or select another field.');
+    if (showMissing && missing.length) messages.push(`Map the required fields: ${missing.map(field => field.replaceAll('_', ' ')).join(', ')}.`);
+    errorBox.textContent = messages.join(' ');
+    return !conflicts.length && !missing.length;
+  };
+  const resetImport = () => {
+    if (busy) return;
+    previewVersion++;
+    file = null;
+    preview = null;
+    document.getElementById('file').value = '';
+    document.getElementById('columnMapping').replaceChildren();
+    document.getElementById('newDatasetName').value = '';
+    errorBox.textContent = '';
+    submit.disabled = true;
+    document.getElementById('progress').classList.add('hidden');
+    destination.replaceChildren(...datasets.map(dataset => new Option(dataset.name, dataset.id)), new Option('Create a new dataset', '__new__'));
+    destination.value = selected;
+    document.getElementById('newDatasetLabel').hidden = true;
+  };
+  document.getElementById('newImportBtn').addEventListener('click', resetImport);
+  destination.onchange = () => {
+    document.getElementById('newDatasetLabel').hidden = destination.value !== '__new__';
+  };
+  document.getElementById('file').onchange = async event => {
+    if (busy) return;
+    const version = ++previewVersion;
+    file = event.target.files[0];
+    preview = null;
+    submit.disabled = true;
+    errorBox.textContent = '';
+    document.getElementById('columnMapping').replaceChildren();
+    if (!file) return;
+    const body = new FormData();
+    body.append('file', file);
+    errorBox.textContent = 'Reading workbook headers…';
+    try {
+      const result = await readJSON('/api/imports/preview', {method: 'POST', body});
+      if (version !== previewVersion) return;
+      preview = result;
+      errorBox.textContent = '';
+      const container = document.getElementById('columnMapping');
+      const heading = document.createElement('h3');
+      heading.textContent = `Column mapping — ${file.name}`;
+      const hint = document.createElement('p');
+      hint.textContent = `Required: ${result.required.join(', ')}. Extra columns are retained in record details. Map combined names to learner name or facilitator name. When the surname is empty, the last word becomes the surname and all preceding words remain in the name column. Existing surnames and single-word names are left unchanged. Check compound surnames after importing.`;
+      container.append(heading, hint);
+      for (const column of result.columns) {
+        const label = document.createElement('label');
+        label.textContent = column;
+        const select = document.createElement('select');
+        select.dataset.source = column;
+        select.append(new Option('Keep as an extra column', ''), ...result.fields.map(field => new Option(field.replaceAll('_', ' '), field)));
+        select.value = result.suggested[column] || '';
+        label.append(select);
+        container.append(label);
+      }
+      validateMappings();
+      submit.disabled = false;
+    } catch (error) {
+      if (version !== previewVersion) return;
+      console.error('Could not preview workbook', error);
+      errorBox.textContent = error.message;
+    }
+  };
+  document.getElementById('columnMapping').addEventListener('change', () => {
+    if (preview) validateMappings();
+  });
+  document.getElementById('datasetImportForm').onsubmit = async event => {
+    event.preventDefault();
+    if (busy || !file || !preview) return;
+    const mapping = Object.fromEntries([...document.querySelectorAll('#columnMapping select')].map(select => [select.dataset.source, select.value]));
+    if (!validateMappings(true)) {
+      document.querySelector('#columnMapping select[aria-invalid="true"]')?.focus();
+      return;
+    }
+    const name = document.getElementById('newDatasetName').value.trim();
+    if (destination.value === '__new__' && !name) {
+      errorBox.textContent = 'Enter a name for the new dataset.';
+      return;
+    }
+    busy = true;
+    submit.disabled = true;
+    selector.disabled = true;
+    document.getElementById('file').disabled = true;
+    document.querySelectorAll('#datasetImportForm input, #datasetImportForm select').forEach(control => { control.disabled = true; });
+    errorBox.textContent = '';
+    const version = ++progressVersion;
+    progressDialog.querySelector('.import-progress-file').textContent = file.name;
+    progressRetry.hidden = true;
+    progressClose.textContent = 'Continue in background';
+    setProgress('Uploading workbook', 'Preparing the import.');
+    if (!progressDialog.open) progressDialog.showModal();
+    try {
+      let id = destination.value;
+      if (id === '__new__') {
+        const dataset = await readJSON('/api/datasets', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({name})});
+        datasets.push(dataset);
+        id = dataset.id;
+        destination.add(new Option(dataset.name, id));
+        destination.value = id;
+        document.getElementById('newDatasetLabel').hidden = true;
+      }
+      const body = new FormData();
+      body.append('file', file);
+      body.append('mapping_json', JSON.stringify(mapping));
+      const result = await readJSON(window.datasetUrl('/api/imports', id), {method: 'POST', body});
+      changeDataset(id);
+      document.getElementById('importModal').classList.add('hidden');
+      progressRetry.onclick = () => monitorImport(result.id, id, version);
+      monitorImport(result.id, id, version);
+    } catch (error) {
+      console.error('Could not import dataset', error);
+      errorBox.textContent = error.message;
+      setProgress('Import could not start', error.message);
+      progressClose.textContent = 'Close';
+    } finally {
+      busy = false;
+      submit.disabled = !preview;
+      document.getElementById('file').disabled = false;
+      document.querySelectorAll('#datasetImportForm input, #datasetImportForm select').forEach(control => { control.disabled = false; });
+      renderSelector();
+    }
+  };
+  document.addEventListener('datasetchange', () => {
+    document.getElementById('utilityModal').classList.add('hidden');
+    document.getElementById('importModal').classList.add('hidden');
+    document.getElementById('search').value = '';
+    window.rows = [];
+    window.dashboardStats = null;
+    status.textContent = '';
+    window.records([]);
+    window.stats({records: 0, provinces: 0, sessions: 0});
+    window.imports([]);
+    window.renderQuality({});
+    window.load();
+  });
+})();

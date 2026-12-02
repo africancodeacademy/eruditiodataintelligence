@@ -1,0 +1,22 @@
+.env
+.env.*
+!.env.example
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.test-tmp/
+pytest-cache-files-*/
+tmp*/
+/data/
+/*-review.png
+/invoice-eruditio-data-platform.html
+/partner-justification-eruditio-platform.html
+/componentsui/
+/frontend/Attendance Register - Individual.pdf
+/frontend/Bubomi Pre and Post Assessment Answers.pdf
+/frontend/Bubomi Pre and Post Assessment.pdf
+app-run*.log
+*-server*.log
+*.err.log
+*.out.log

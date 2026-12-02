@@ -1,0 +1,410 @@
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import os
+import secrets
+import sqlite3
+import threading
+import time
+from datetime import datetime, timedelta, timezone
+from typing import Callable
+
+from fastapi import HTTPException, Query, Request
+from fastapi.responses import FileResponse, JSONResponse
+from pydantic import BaseModel, Field
+
+SESSION_COOKIE = "eruditio_session"
+SESSION_HOURS = 12
+PBKDF2_ITERATIONS = 600_000
+_attempt_lock = threading.Lock()
+_attempts: dict[str, list[float]] = {}
+
+
+class LoginRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+    password: str = Field(min_length=8, max_length=256)
+
+
+class SetupRequest(LoginRequest):
+    display_name: str = Field(min_length=2, max_length=100)
+
+
+class UserCreate(LoginRequest):
+    display_name: str = Field(min_length=2, max_length=100)
+    assigned_dataset_ids: list[str] = Field(default_factory=list, max_length=100)
+    assigned_dataset_id: str | None = None
+
+
+class DatasetAssignments(BaseModel):
+    assigned_dataset_ids: list[str] = Field(min_length=1, max_length=100)
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _hash_password(password: str, salt: bytes | None = None) -> str:
+    salt = salt or secrets.token_bytes(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, PBKDF2_ITERATIONS)
+    return f"pbkdf2_sha256${PBKDF2_ITERATIONS}${salt.hex()}${digest.hex()}"
+
+
+def _verify_password(password: str, encoded: str) -> bool:
+    try:
+        algorithm, iterations, salt, expected = encoded.split("$", 3)
+        if algorithm != "pbkdf2_sha256":
+            return False
+        actual = hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt), int(iterations))
+        return hmac.compare_digest(actual, bytes.fromhex(expected))
+    except (ValueError, TypeError):
+        return False
+
+
+def _token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _client_key(request: Request, email: str) -> str:
+    # Forwarded headers are client-controlled unless a trusted proxy is
+    # explicitly configured. Use the direct peer address for rate limiting.
+    address = request.client.host if request.client else "unknown"
+    return f"{address}:{email.lower().strip()}"
+
+
+def _rate_limited(key: str) -> bool:
+    now = time.monotonic()
+    with _attempt_lock:
+        recent = [attempt for attempt in _attempts.get(key, []) if now - attempt < 900]
+        _attempts[key] = recent
+        return len(recent) >= 5
+
+
+def _record_failure(key: str) -> None:
+    with _attempt_lock:
+        _attempts.setdefault(key, []).append(time.monotonic())
+
+
+def _clear_failures(key: str) -> None:
+    with _attempt_lock:
+        _attempts.pop(key, None)
+
+
+def initialize(conn: sqlite3.Connection) -> None:
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS users (
+          id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT NOT NULL COLLATE NOCASE UNIQUE,
+          password_hash TEXT NOT NULL, display_name TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'admin',
+          active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, last_login_at TEXT
+        );
+        CREATE TABLE IF NOT EXISTS auth_sessions (
+          token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires_at TEXT NOT NULL,
+          created_at TEXT NOT NULL, FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_auth_sessions_expiry ON auth_sessions(expires_at);
+    """)
+    user_columns = {row[1] for row in conn.execute("PRAGMA table_info(users)")}
+    if "assigned_dataset_id" not in user_columns:
+        conn.execute("ALTER TABLE users ADD COLUMN assigned_dataset_id TEXT")
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS user_datasets (
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          dataset_id TEXT NOT NULL REFERENCES datasets(id) ON DELETE CASCADE,
+          PRIMARY KEY(user_id,dataset_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_user_datasets_dataset ON user_datasets(dataset_id,user_id);
+    """)
+    email = os.getenv("ADMIN_EMAIL", "").strip().lower()
+    password = os.getenv("ADMIN_PASSWORD", "")
+    if email and password and not conn.execute("SELECT id FROM users WHERE email=?", (email,)).fetchone():
+        conn.execute(
+            "INSERT INTO users(email,password_hash,display_name,role,created_at) VALUES (?,?,?,?,?)",
+            (email, _hash_password(password), os.getenv("ADMIN_NAME", "Administrator").strip() or "Administrator", "admin", _utcnow().isoformat()),
+        )
+
+
+def production_config_errors() -> list[str]:
+    if os.getenv("APP_ENV", "development").lower() != "production":
+        return []
+    errors = []
+    if os.getenv("AUTH_ENABLED", "true").lower() not in {"1", "true", "yes", "on"}:
+        errors.append("AUTH_ENABLED must be true")
+    if not os.getenv("ADMIN_EMAIL"):
+        errors.append("ADMIN_EMAIL is required")
+    if len(os.getenv("ADMIN_PASSWORD", "")) < 14:
+        errors.append("ADMIN_PASSWORD must contain at least 14 characters")
+    if not os.getenv("ALLOWED_ORIGINS"):
+        errors.append("ALLOWED_ORIGINS is required")
+    if not os.getenv("ALLOWED_HOSTS"):
+        errors.append("ALLOWED_HOSTS is required")
+    return errors
+
+
+def register(app, db: Callable[[], sqlite3.Connection], frontend_dir) -> None:
+    auth_enabled = os.getenv("AUTH_ENABLED", "true").lower() in {"1", "true", "yes", "on"}
+    secure_cookie = os.getenv("APP_ENV", "development").lower() == "production" or os.getenv("COOKIE_SECURE", "false").lower() == "true"
+
+    def current_user(request: Request):
+        if not auth_enabled:
+            return {"id": 0, "email": "local@eruditio", "display_name": "Local user", "role": "admin"}
+        token = request.cookies.get(SESSION_COOKIE)
+        if not token:
+            return None
+        with db() as conn:
+            row = conn.execute(
+                "SELECT u.id,u.email,u.display_name,u.role,u.assigned_dataset_id FROM auth_sessions s JOIN users u ON u.id=s.user_id "
+                "WHERE s.token_hash=? AND s.expires_at>? AND u.active=1",
+                (_token_hash(token), _utcnow().isoformat()),
+            ).fetchone()
+            if not row:
+                return None
+            result = dict(row)
+            result["assigned_dataset_ids"] = [item[0] for item in conn.execute(
+                "SELECT dataset_id FROM user_datasets WHERE user_id=? ORDER BY dataset_id", (result["id"],)
+            )]
+            if not result["assigned_dataset_ids"] and result.get("assigned_dataset_id"):
+                result["assigned_dataset_ids"] = [result["assigned_dataset_id"]]
+        return result
+
+    @app.middleware("http")
+    async def authentication(request: Request, call_next):
+        path = request.url.path
+        public = path.startswith("/auth/") or path in {
+            "/login", "/login.html", "/api/health", "/favicon.ico",
+            "/about.html", "/privacy.html", "/terms.html", "/help.html",
+        }
+        is_asset = path.rsplit(".", 1)[-1].lower() in {"css", "js", "png", "jpg", "jpeg", "webp", "svg", "ico", "woff", "woff2"}
+        user = current_user(request)
+        request.state.user = user
+        if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+            origin = request.headers.get("origin")
+            configured = {item.strip().rstrip("/") for item in os.getenv("ALLOWED_ORIGINS", "http://127.0.0.1:8000,http://localhost:8000").split(",") if item.strip()}
+            if origin and origin.rstrip("/") not in configured:
+                return JSONResponse({"detail": "Untrusted request origin"}, status_code=403)
+        if auth_enabled and not user and not public and not is_asset:
+            if path.startswith("/api/"):
+                response = JSONResponse({"detail": "Authentication required"}, status_code=401)
+            else:
+                response = FileResponse(frontend_dir / "login.html", headers={"Cache-Control": "no-store"})
+        elif user and user.get("role") == "data_capturer" and path.startswith("/api/"):
+            record_item = bool(__import__("re").fullmatch(r"/api/records/\d+", path))
+            permitted = (
+                (request.method == "GET" and path in {"/api/datasets", "/api/locations", "/api/records", "/api/capture/summary", "/api/stats", "/api/imports"})
+                or (request.method == "POST" and path in {"/api/records", "/api/form-responses", "/api/records/submit"})
+                or (request.method in {"PUT", "DELETE"} and record_item)
+            )
+            response = await call_next(request) if permitted else JSONResponse({"detail": "Data capturers may only manage their assigned records"}, status_code=403)
+        else:
+            response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+        response.headers.setdefault("Content-Security-Policy", "default-src 'self'; frame-src 'self' blob:; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; script-src 'self' 'unsafe-inline'; connect-src 'self'")
+        if os.getenv("APP_ENV", "development").lower() == "production":
+            response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+        return response
+
+    @app.get("/login", include_in_schema=False)
+    def login_page(request: Request):
+        if current_user(request):
+            return FileResponse(frontend_dir / "index.html")
+        return FileResponse(frontend_dir / "login.html", headers={"Cache-Control": "no-store"})
+
+    @app.get("/auth/status")
+    def auth_status():
+        with db() as conn:
+            has_users = bool(conn.execute("SELECT 1 FROM users LIMIT 1").fetchone())
+        return {"enabled": auth_enabled, "setup_required": auth_enabled and not has_users}
+
+    @app.post("/auth/setup", status_code=201)
+    def setup(payload: SetupRequest):
+        if os.getenv("APP_ENV", "development").lower() == "production":
+            raise HTTPException(404, "Not found")
+        if len(payload.password) < 14:
+            raise HTTPException(422, "Use a password containing at least 14 characters")
+        with db() as conn:
+            if conn.execute("SELECT 1 FROM users LIMIT 1").fetchone():
+                raise HTTPException(409, "Initial setup is already complete")
+            conn.execute(
+                "INSERT INTO users(email,password_hash,display_name,role,created_at) VALUES (?,?,?,?,?)",
+                (payload.email.strip().lower(), _hash_password(payload.password), payload.display_name.strip(), "admin", _utcnow().isoformat()),
+            )
+        return {"status": "created"}
+
+    @app.post("/auth/login")
+    def login(payload: LoginRequest, request: Request):
+        key = _client_key(request, payload.email)
+        if _rate_limited(key):
+            raise HTTPException(429, "Too many sign-in attempts. Try again in 15 minutes.")
+        with db() as conn:
+            row = conn.execute("SELECT * FROM users WHERE email=? AND active=1", (payload.email.strip().lower(),)).fetchone()
+            if not row or not _verify_password(payload.password, row["password_hash"]):
+                _record_failure(key)
+                raise HTTPException(401, "Invalid email or password")
+            token = secrets.token_urlsafe(48)
+            now = _utcnow()
+            conn.execute("DELETE FROM auth_sessions WHERE expires_at<=?", (now.isoformat(),))
+            conn.execute("INSERT INTO auth_sessions(token_hash,user_id,expires_at,created_at) VALUES (?,?,?,?)", (_token_hash(token), row["id"], (now + timedelta(hours=SESSION_HOURS)).isoformat(), now.isoformat()))
+            conn.execute("UPDATE users SET last_login_at=? WHERE id=?", (now.isoformat(), row["id"]))
+        _clear_failures(key)
+        response = JSONResponse({"user": {"email": row["email"], "display_name": row["display_name"], "role": row["role"]}})
+        response.set_cookie(SESSION_COOKIE, token, max_age=SESSION_HOURS * 3600, httponly=True, secure=secure_cookie, samesite="strict", path="/")
+        return response
+
+    @app.post("/auth/logout")
+    def logout(request: Request):
+        token = request.cookies.get(SESSION_COOKIE)
+        if token:
+            with db() as conn:
+                conn.execute("DELETE FROM auth_sessions WHERE token_hash=?", (_token_hash(token),))
+        response = JSONResponse({"status": "signed_out"})
+        response.delete_cookie(SESSION_COOKIE, path="/", secure=secure_cookie, httponly=True, samesite="strict")
+        return response
+
+    @app.get("/auth/me")
+    def me(request: Request):
+        user = current_user(request)
+        if not user:
+            raise HTTPException(401, "Authentication required")
+        return {"user": user}
+
+    @app.get("/auth/users")
+    def list_users(request: Request):
+        user = current_user(request)
+        if not user or user["role"] != "admin":
+            raise HTTPException(403, "Administrator access required")
+        with db() as conn:
+            users = [dict(row) for row in conn.execute(
+                "SELECT id,email,display_name,role,active,assigned_dataset_id,created_at,last_login_at FROM users ORDER BY display_name,email"
+            )]
+            for item in users:
+                item["assigned_dataset_ids"] = [row[0] for row in conn.execute(
+                    "SELECT dataset_id FROM user_datasets WHERE user_id=? ORDER BY dataset_id", (item["id"],)
+                )]
+                if not item["assigned_dataset_ids"] and item.get("assigned_dataset_id"):
+                    item["assigned_dataset_ids"] = [item["assigned_dataset_id"]]
+            return users
+
+    @app.post("/auth/users", status_code=201)
+    def create_user(payload: UserCreate, request: Request):
+        user = current_user(request)
+        if not user or user["role"] != "admin":
+            raise HTTPException(403, "Administrator access required")
+        if len(payload.password) < 14:
+            raise HTTPException(422, "Use a password containing at least 14 characters")
+        assigned_ids = list(dict.fromkeys(payload.assigned_dataset_ids or ([payload.assigned_dataset_id] if payload.assigned_dataset_id else [])))
+        if not assigned_ids:
+            raise HTTPException(422, "Assign at least one dataset")
+        with db() as conn:
+            existing = {row[0] for row in conn.execute(
+                f"SELECT id FROM datasets WHERE id IN ({','.join('?' for _ in assigned_ids)})", assigned_ids
+            )}
+            if existing != set(assigned_ids):
+                missing = [dataset_id for dataset_id in assigned_ids if dataset_id not in existing]
+                raise HTTPException(422, f"Dataset not found: {', '.join(missing)}. Refresh the dashboard and try again.")
+            try:
+                cursor = conn.execute(
+                    "INSERT INTO users(email,password_hash,display_name,role,assigned_dataset_id,created_at) VALUES (?,?,?,?,?,?)",
+                    (payload.email.strip().lower(), _hash_password(payload.password), payload.display_name.strip(), "data_capturer", assigned_ids[0], _utcnow().isoformat()),
+                )
+            except sqlite3.IntegrityError as error:
+                raise HTTPException(409, "A user with that email already exists") from error
+            conn.executemany("INSERT INTO user_datasets(user_id,dataset_id) VALUES (?,?)", [(cursor.lastrowid, dataset_id) for dataset_id in assigned_ids])
+        return {"id": cursor.lastrowid, "email": payload.email.strip().lower(), "display_name": payload.display_name.strip(), "role": "data_capturer", "assigned_dataset_id": assigned_ids[0], "assigned_dataset_ids": assigned_ids}
+
+    @app.put("/auth/users/{user_id}/datasets")
+    def update_user_datasets(user_id: int, payload: DatasetAssignments, request: Request):
+        user = current_user(request)
+        if not user or user["role"] != "admin":
+            raise HTTPException(403, "Administrator access required")
+        assigned_ids = list(dict.fromkeys(payload.assigned_dataset_ids))
+        if not assigned_ids:
+            raise HTTPException(422, "Assign at least one dataset")
+        with db() as conn:
+            capturer = conn.execute("SELECT id FROM users WHERE id=? AND role='data_capturer'", (user_id,)).fetchone()
+            if not capturer:
+                raise HTTPException(404, "Data capturer not found")
+            existing = {row[0] for row in conn.execute(
+                f"SELECT id FROM datasets WHERE id IN ({','.join('?' for _ in assigned_ids)})", assigned_ids
+            )}
+            if existing != set(assigned_ids):
+                missing = [dataset_id for dataset_id in assigned_ids if dataset_id not in existing]
+                raise HTTPException(422, f"Dataset not found: {', '.join(missing)}. Refresh the dashboard and try again.")
+            conn.execute("DELETE FROM user_datasets WHERE user_id=?", (user_id,))
+            conn.executemany("INSERT INTO user_datasets(user_id,dataset_id) VALUES (?,?)", [(user_id, dataset_id) for dataset_id in assigned_ids])
+            conn.execute("UPDATE users SET assigned_dataset_id=? WHERE id=?", (assigned_ids[0], user_id))
+        return {"id": user_id, "assigned_dataset_id": assigned_ids[0], "assigned_dataset_ids": assigned_ids}
+
+    @app.get("/auth/capture-dashboard")
+    def capture_dashboard(request: Request):
+        user = current_user(request)
+        if not user or user["role"] != "admin":
+            raise HTTPException(403, "Administrator access required")
+        with db() as conn:
+            rows = [dict(row) for row in conn.execute(
+                "SELECT u.id,u.display_name,u.email,u.active,u.assigned_dataset_id, "
+                "COALESCE((SELECT GROUP_CONCAT(d.name, ', ') FROM user_datasets ud JOIN datasets d ON d.id=ud.dataset_id WHERE ud.user_id=u.id), d.name) dataset_name, "
+                "COUNT(r.id) total_records, "
+                "SUM(CASE WHEN r.capture_status='draft' THEN 1 ELSE 0 END) draft_records, "
+                "SUM(CASE WHEN r.capture_status='submitted' THEN 1 ELSE 0 END) submitted_records, "
+                "MAX(COALESCE(r.captured_at,r.submitted_at,r.session_date)) last_capture_at "
+                "FROM users u LEFT JOIN datasets d ON d.id=u.assigned_dataset_id "
+                "LEFT JOIN records r ON r.created_by_user_id=u.id "
+                "WHERE u.role='data_capturer' GROUP BY u.id ORDER BY u.display_name,u.email"
+            ).fetchall()]
+            for item in rows:
+                item["assigned_dataset_ids"] = [row[0] for row in conn.execute(
+                    "SELECT dataset_id FROM user_datasets WHERE user_id=? ORDER BY dataset_id", (item["id"],)
+                )]
+                if not item["assigned_dataset_ids"] and item.get("assigned_dataset_id"):
+                    item["assigned_dataset_ids"] = [item["assigned_dataset_id"]]
+        return [dict(row) for row in rows]
+
+    @app.get("/auth/users/{user_id}/captured-records")
+    def captured_records(user_id: int, request: Request):
+        user = current_user(request)
+        if not user or user["role"] != "admin":
+            raise HTTPException(403, "Administrator access required")
+        with db() as conn:
+            capturer = conn.execute(
+                "SELECT id,display_name,email,assigned_dataset_id FROM users WHERE id=? AND role='data_capturer'", (user_id,)
+            ).fetchone()
+            if not capturer:
+                raise HTTPException(404, "Data capturer not found")
+            capturer = dict(capturer)
+            capturer["assigned_dataset_ids"] = [row[0] for row in conn.execute(
+                "SELECT dataset_id FROM user_datasets WHERE user_id=? ORDER BY dataset_id", (user_id,)
+            )]
+            if not capturer["assigned_dataset_ids"] and capturer.get("assigned_dataset_id"):
+                capturer["assigned_dataset_ids"] = [capturer["assigned_dataset_id"]]
+            records = conn.execute(
+                "SELECT id,learner_name,learner_surname,id_number,session_number,province,session_date,"
+                "capture_status,captured_at,submitted_at,dataset_id FROM records "
+                "WHERE created_by_user_id=? ORDER BY COALESCE(captured_at,submitted_at,session_date) DESC,id DESC LIMIT 1000", (user_id,)
+            ).fetchall()
+        return {"capturer": capturer, "records": [dict(row) for row in records]}
+
+    @app.get("/auth/users/{user_id}/captured-records/details")
+    def captured_record_details(user_id: int, request: Request, limit: int = Query(1000, ge=1, le=5000), offset: int = Query(0, ge=0)):
+        user = current_user(request)
+        if not user or user["role"] != "admin":
+            raise HTTPException(403, "Administrator access required")
+        with db() as conn:
+            if not conn.execute("SELECT 1 FROM users WHERE id=? AND role='data_capturer'", (user_id,)).fetchone():
+                raise HTTPException(404, "Data capturer not found")
+            rows = conn.execute(
+                "SELECT * FROM records WHERE created_by_user_id=? "
+                "ORDER BY COALESCE(captured_at,submitted_at,session_date) DESC,id DESC LIMIT ? OFFSET ?",
+                (user_id, limit, offset),
+            ).fetchall()
+        output = []
+        for row in rows:
+            item = dict(row)
+            try:
+                item = {**json.loads(item.get("raw_json") or "{}"), **item}
+            except (json.JSONDecodeError, TypeError):
+                pass
+            output.append(item)
+        return output

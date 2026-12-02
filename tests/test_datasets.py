@@ -1,0 +1,409 @@
+import asyncio
+import csv
+import io
+import json
+import sqlite3
+import tempfile
+import threading
+import unittest
+from contextlib import contextmanager
+from pathlib import Path
+from unittest.mock import patch
+
+import pandas as pd
+from fastapi import BackgroundTasks, HTTPException, UploadFile
+
+from backend import main
+
+
+class DatasetTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        root = Path(self.temp.name)
+        path = root / "test.db"
+
+        @contextmanager
+        def test_db():
+            conn = sqlite3.connect(path)
+            conn.row_factory = sqlite3.Row
+            try:
+                with conn:
+                    yield conn
+            finally:
+                conn.close()
+
+        for item in (patch.object(main, "db", test_db), patch.object(main, "UPLOAD_DIR", root)):
+            item.start()
+            self.addCleanup(item.stop)
+        main.init_db()
+        self.other = main.create_dataset(main.DatasetCreate(name="Other programme"))["id"]
+
+    def workbook(self, custom=False):
+        values = {
+            "learner_name": ["Test Learner"], "learner_surname": ["Surname"],
+            "id_number": ["0402210518088"], "session_date": ["2026-01-01"],
+            "province": ["Test Province"], "session_number": ["S1"], "sector": ["Banking"],
+            "post_assessment_percent": ["93.75%"], "extra_notes": ["Retained"],
+        }
+        mapping = {}
+        if custom:
+            renames = {"learner_name": "Participant", "id_number": "Identity",
+                       "session_date": "Training day", "province": "Region"}
+            values = {renames.get(key, key): value for key, value in values.items()}
+            mapping = {source: target for target, source in renames.items()}
+        stream = io.BytesIO()
+        pd.DataFrame(values).to_excel(stream, index=False)
+        return stream.getvalue(), mapping
+
+    def upload(self, dataset_id, custom=False, filename="test.xlsx"):
+        payload, mapping = self.workbook(custom)
+
+        async def run():
+            tasks = BackgroundTasks()
+            response = await main.upload(tasks, UploadFile(filename=filename, file=io.BytesIO(payload)),
+                                         dataset_id, json.dumps(mapping))
+            await tasks()
+            return response
+
+        return asyncio.run(run())
+
+    def rows(self, dataset_id):
+        return main.records(limit=5000, offset=0, dataset_id=dataset_id)
+
+    def test_import_mapping_and_identical_workbooks_are_isolated(self):
+        first = self.upload("default")
+        second = self.upload(self.other)
+        self.assertNotEqual(first["id"], second["id"])
+        self.assertEqual(len(self.rows("default")), 1)
+        self.assertEqual(len(self.rows(self.other)), 1)
+        self.assertEqual(main.stats(self.other)["records"], 1)
+        self.assertEqual(len(main.imports(self.other)), 1)
+        self.assertEqual(self.rows(self.other)[0]["learner_surname"], "Surname")
+        report_stats = main.stats(self.other)
+        self.assertEqual(report_stats["sector_counts"], [{"category": "Banking", "count": 1}])
+        self.assertEqual(report_stats["assessment_aggregates"]["post_assessment_percent"]["average_percent"], 93.75)
+        self.assertEqual(report_stats["assessment_aggregates"]["post_assessment_percent"]["record_count"], 1)
+        mapped = main.create_dataset(main.DatasetCreate(name="Custom columns"))["id"]
+        response = self.upload(mapped, custom=True)
+        self.assertEqual(main.import_detail(response["id"], mapped)["status"], "completed")
+        row = self.rows(mapped)[0]
+        self.assertEqual(row["province"], "Test Province")
+        self.assertEqual(row["extra_notes"], "Retained")
+        self.assertEqual(row["learner_name"], "Test Learner")
+
+    def test_no_cross_dataset_reads_writes_or_import_actions(self):
+        response = self.upload("default")
+        row_id = self.rows("default")[0]["id"]
+        calls = [
+            lambda: main.import_detail(response["id"], self.other),
+            lambda: main.cancel_import(response["id"], self.other),
+            lambda: main.import_errors(response["id"], self.other),
+            lambda: main.error_csv(response["id"], self.other),
+            lambda: main.delete_record(row_id, self.other),
+            lambda: asyncio.run(main.update_record(row_id, {"province": "Wrong"}, self.other)),
+        ]
+        for call in calls:
+            with self.assertRaises(HTTPException) as error:
+                call()
+            self.assertEqual(error.exception.status_code, 404)
+        self.assertEqual(main.powerbi_records(self.other), [])
+        self.assertEqual(main.errors(dataset_id=self.other), [])
+        self.assertEqual(main.clean_existing_records(self.other)["records_checked"], 0)
+        self.assertEqual(main.delete_current_import(self.other)["status"], "empty")
+        self.assertEqual(main.cancel_latest_import(self.other)["status"], "idle")
+        self.assertEqual(self.rows("default")[0]["province"], "Test Province")
+
+    def test_reset_preserves_other_dataset_and_cancels_pending_work(self):
+        first = self.upload("default")
+        self.upload(self.other)
+        flag = threading.Event()
+        main.CANCEL_FLAGS[first["id"]] = flag
+        try:
+            main.reset_local_data("default")
+            self.assertTrue(flag.is_set())
+            self.assertEqual(self.rows("default"), [])
+            self.assertEqual(main.imports("default"), [])
+            self.assertEqual(len(self.rows(self.other)), 1)
+            self.assertEqual(len(main.datasets()), 2)
+        finally:
+            main.CANCEL_FLAGS.pop(first["id"], None)
+
+    def test_mapping_validation_does_not_replace_existing_import(self):
+        self.upload("default")
+        with self.assertRaises(HTTPException):
+            main.validate_mapping(["Participant"], {})
+        with self.assertRaises(HTTPException):
+            main.validate_mapping(["Name", "Other"], {"Name": "learner_name", "Other": "learner_name"})
+        with self.assertRaises(HTTPException):
+            main.validate_mapping(["Name"], {"Name": "dataset_id"})
+        self.assertEqual(len(self.rows("default")), 1)
+        mapping = {"learner_name": "", "Participant": "learner_name"}
+        main.validate_mapping(["learner_name", "Participant", "id_number", "session_date", "province"], mapping)
+        self.assertEqual(main.mapped_column("learner_name", mapping), "source_learner_name")
+
+    def test_conflicting_preview_mappings_can_preserve_the_extra_column(self):
+        data, _ = self.workbook()
+        frame = pd.read_excel(io.BytesIO(data))
+        frame["Learner Full Name"] = "Alternative name"
+        stream = io.BytesIO()
+        frame.to_excel(stream, index=False)
+        payload = stream.getvalue()
+        preview = asyncio.run(main.preview_import(UploadFile(filename="conflict.xlsx", file=io.BytesIO(payload))))
+        self.assertEqual(preview["suggested"]["Learner Full Name"], "learner_name")
+        self.assertEqual(preview["suggested"]["learner_name"], "learner_name")
+        mapping = {column: preview["suggested"].get(column, "") for column in preview["columns"]}
+        with self.assertRaises(HTTPException):
+            main.validate_mapping(preview["columns"], mapping)
+        mapping["Learner Full Name"] = ""
+
+        async def run():
+            tasks = BackgroundTasks()
+            await main.upload(tasks, UploadFile(filename="conflict.xlsx", file=io.BytesIO(payload)),
+                              self.other, json.dumps(mapping))
+            await tasks()
+
+        asyncio.run(run())
+        record = self.rows(self.other)[0]
+        self.assertEqual(record["learner_name"], "Test Learner")
+        self.assertEqual(record["source_learner_full_name"], "Alternative name")
+
+    def test_import_reports_real_row_progress_until_commit(self):
+        data, _ = self.workbook()
+        frame = pd.read_excel(io.BytesIO(data))
+        frame = pd.concat([frame] * 30, ignore_index=True)
+        stream = io.BytesIO()
+        frame.to_excel(stream, index=False)
+        tasks = BackgroundTasks()
+        response = asyncio.run(main.upload(tasks, UploadFile(filename="progress.xlsx",
+                                   file=io.BytesIO(stream.getvalue())), self.other, "{}"))
+        queued = main.import_detail(response["id"], self.other)
+        self.assertEqual(queued["progress"]["phase"], "queued")
+        paused, proceed = threading.Event(), threading.Event()
+        clean_record = main.clean_record
+        calls = 0
+
+        def wait_on_row(item):
+            nonlocal calls
+            calls += 1
+            if calls == 26:
+                paused.set()
+                if not proceed.wait(10):
+                    raise TimeoutError("Test did not resume import")
+            return clean_record(item)
+
+        with patch.object(main, "clean_record", side_effect=wait_on_row):
+            worker = threading.Thread(target=lambda: asyncio.run(tasks()))
+            worker.start()
+            try:
+                self.assertTrue(paused.wait(10), "Import did not reach the progress checkpoint")
+                detail = main.import_detail(response["id"], self.other)
+                self.assertEqual(detail["status"], "processing")
+                self.assertEqual(detail["progress"], {"phase": "checking", "processed_rows": 25, "total_rows": 30})
+                self.assertEqual(self.rows(self.other), [])
+            finally:
+                proceed.set()
+                worker.join(10)
+            self.assertFalse(worker.is_alive())
+        detail = main.import_detail(response["id"], self.other)
+        self.assertEqual(detail["status"], "completed")
+        self.assertEqual(detail["total_rows"], 30)
+        self.assertIsNone(detail["progress"])
+
+    def test_failed_import_reports_failure_and_clears_live_progress(self):
+        data, _ = self.workbook()
+        tasks = BackgroundTasks()
+        response = asyncio.run(main.upload(tasks, UploadFile(filename="failure.xlsx",
+                                   file=io.BytesIO(data)), self.other, "{}"))
+        with patch.object(main, "clean_record", side_effect=ValueError("test failure")):
+            asyncio.run(tasks())
+        detail = main.import_detail(response["id"], self.other)
+        self.assertEqual(detail["status"], "failed")
+        self.assertEqual(detail["error"], "test failure")
+        self.assertIsNone(detail["progress"])
+
+    def test_errors_and_latest_import_operations_are_dataset_scoped(self):
+        first = self.upload("default")
+        second = self.upload(self.other)
+        with main.db() as conn:
+            for response in (first, second):
+                conn.execute("INSERT INTO errors(import_id,row_number,field,message) VALUES (?,?,?,?)",
+                             (response["id"], 2, "id_number", "Duplicate record already exists"))
+        self.assertEqual(main.stats("default")["duplicate_errors"], 1)
+        self.assertEqual(main.stats(self.other)["validation_errors"], 1)
+        self.assertEqual([row["import_id"] for row in main.errors(dataset_id=self.other)], [second["id"]])
+        self.assertEqual(main.errors(kind="duplicates", dataset_id=self.other, offset=1), [])
+        with self.assertRaises(HTTPException):
+            main.errors(dataset_id=self.other, offset=-1)
+        deleted = main.delete_duplicate_errors(self.other)
+        self.assertEqual(deleted["deleted"], 1)
+        self.assertEqual(main.stats(self.other)["duplicate_errors"], 0)
+        self.assertEqual(main.import_errors(second["id"], self.other), [])
+        main.delete_current_import(self.other)
+        self.assertEqual(main.stats(self.other)["validation_errors"], 0)
+        self.assertEqual(main.stats("default")["duplicate_errors"], 1)
+        self.assertEqual(len(self.rows("default")), 1)
+
+    def test_reupload_only_replaces_the_destination_import(self):
+        first = self.upload("default")
+        second = self.upload(self.other)
+        replacement = self.upload(self.other)
+        self.assertNotEqual(second["id"], replacement["id"])
+        self.assertEqual(main.imports("default")[0]["id"], first["id"])
+        self.assertEqual(len(self.rows("default")), 1)
+        self.assertEqual(len(self.rows(self.other)), 1)
+
+    def test_unknown_dataset_and_blank_names_are_rejected(self):
+        with self.assertRaises(HTTPException):
+            main.stats("unknown")
+        with self.assertRaises(HTTPException):
+            main.create_dataset(main.DatasetCreate(name="   "))
+
+    def test_powerbi_csv_scoped_to_dataset(self):
+        self.upload(self.other)
+
+        async def body():
+            response = main.powerbi_records_csv(self.other)
+            chunks = []
+            async for chunk in response.body_iterator:
+                chunks.append(chunk.decode() if isinstance(chunk, bytes) else chunk)
+            return "".join(chunks)
+
+        rows = list(csv.DictReader(io.StringIO(asyncio.run(body()))))
+        self.assertEqual(len(rows), 1)
+        self.assertNotIn("id_number", rows[0])
+        self.assertEqual(main.powerbi_records("default"), [])
+
+    def test_combined_name_splitting_preserves_existing_surnames_and_single_words(self):
+        cases = [
+            ({"learner_name": "  Mary \t Jane\u00a0Smith  "}, {"learner_name": "Mary Jane", "learner_surname": "Smith"}),
+            ({"facilitator_name": "Anne-Marie O'Neil"}, {"facilitator_name": "Anne-Marie", "facilitator_surname": "O'Neil"}),
+            ({"learner_name": "Mary Jane", "learner_surname": "van der Merwe"}, {}),
+            ({"learner_name": "Mary Jane Smith", "learner_surname": " \t "}, {"learner_name": "Mary Jane", "learner_surname": "Smith"}),
+            ({"learner_name": "Cher"}, {}),
+            ({"learner_name": "  "}, {}),
+            ({"learner_name": None, "facilitator_name": None}, {}),
+        ]
+        for item, expected in cases:
+            with self.subTest(item=item):
+                original = dict(item)
+                self.assertEqual(main.split_combined_names(item), expected)
+                self.assertEqual(item, original)
+
+    def test_import_splits_combined_columns_using_last_word_and_retains_source(self):
+        values = {
+            "Name & Surname": ["Mary Jane Smith", "Cher", "Given Names"],
+            "Surname": [None, None, "van der Merwe"],
+            "Facilitator Full Name": ["Anne Marie Jones"] * 3,
+            "id_number": ["0402210518088", "0309100627087", "1234567890123"],
+            "session_number": ["S1"] * 3, "session_date": ["2026-01-01"] * 3,
+            "province": ["Test Province"] * 3,
+        }
+        stream = io.BytesIO()
+        pd.DataFrame(values).to_excel(stream, index=False)
+        payload = stream.getvalue()
+        preview = asyncio.run(main.preview_import(UploadFile(filename="combined.xlsx", file=io.BytesIO(payload))))
+        self.assertEqual(preview["suggested"]["Name & Surname"], "learner_name")
+        self.assertEqual(preview["suggested"]["Surname"], "learner_surname")
+        self.assertEqual(preview["suggested"]["Facilitator Full Name"], "facilitator_name")
+
+        async def run():
+            tasks = BackgroundTasks()
+            result = await main.upload(tasks, UploadFile(filename="combined.xlsx", file=io.BytesIO(payload)),
+                                       self.other, "{}")
+            await tasks()
+            return result
+
+        imported = asyncio.run(run())
+        self.assertEqual(main.import_detail(imported["id"], self.other)["status"], "completed")
+        rows = self.rows(self.other)
+        self.assertEqual(len(rows), 3)
+        self.assertEqual((rows[0]["learner_name"], rows[0]["learner_surname"]), ("Mary Jane", "Smith"))
+        self.assertEqual((rows[0]["facilitator_name"], rows[0]["facilitator_surname"]), ("Anne Marie", "Jones"))
+        self.assertEqual(json.loads(rows[0]["raw_json"])["learner_name"], "Mary Jane Smith")
+        self.assertEqual((rows[1]["learner_name"], rows[1]["learner_surname"]), ("Cher", None))
+        self.assertEqual((rows[2]["learner_name"], rows[2]["learner_surname"]), ("Given Names", "van der Merwe"))
+        self.assertEqual(self.rows("default"), [])
+
+    def test_existing_name_split_is_explicit_scoped_persistent_and_idempotent(self):
+        with main.db() as conn:
+            conn.executemany(
+                "INSERT INTO records(learner_name,learner_surname,facilitator_name,facilitator_surname,"
+                "dataset_id,raw_json,validation_status,validation_errors) VALUES (?,?,?,?,?,?,?,?)",
+                [
+                    ("Mary Jane Smith", None, "Anne Marie Jones", None, self.other, '{"source":"Original"}', "rejected", "Keep issue"),
+                    ("Given Names", "van der Merwe", "Cher", None, self.other, "{}", "validated", None),
+                    ("Unchanged Other Person", None, None, None, "default", "{}", "validated", None),
+                ],
+            )
+        # Starting the app must not silently alter an existing dataset.
+        main.init_db()
+        self.assertEqual(self.rows(self.other)[0]["learner_name"], "Mary Jane Smith")
+        preview = main.preview_split_names(self.other)
+        self.assertEqual(preview, {"records_checked": 2, "records_to_split": 1, "learner_names": 1,
+                                   "facilitator_names": 1, "single_word_names": 1})
+        self.assertEqual(self.rows(self.other)[0]["learner_surname"], None)
+        result = main.apply_split_names(self.other)
+        self.assertEqual(result, {"status": "split", **preview})
+        row = self.rows(self.other)[0]
+        self.assertEqual((row["learner_name"], row["learner_surname"]), ("Mary Jane", "Smith"))
+        self.assertEqual((row["facilitator_name"], row["facilitator_surname"]), ("Anne Marie", "Jones"))
+        self.assertEqual(row["validation_status"], "rejected")
+        self.assertEqual(row["validation_errors"], "Keep issue")
+        self.assertEqual(row["raw_json"], '{"source":"Original"}')
+        self.assertEqual(self.rows(self.other)[1]["learner_surname"], "van der Merwe")
+        self.assertEqual(self.rows("default")[0]["learner_name"], "Unchanged Other Person")
+        self.assertEqual(main.apply_split_names(self.other)["records_to_split"], 0)
+        self.assertEqual(main.preview_split_names(self.other)["records_to_split"], 0)
+        for call in (main.preview_split_names, main.apply_split_names):
+            with self.assertRaises(HTTPException) as error:
+                call("unknown")
+            self.assertEqual(error.exception.status_code, 404)
+
+    def test_existing_name_split_covers_more_than_dashboard_preview(self):
+        with main.db() as conn:
+            conn.executemany("INSERT INTO records(learner_name,dataset_id) VALUES (?,?)",
+                             [("Multiple Given Names Surname", self.other)] * 5001)
+        self.assertEqual(main.preview_split_names(self.other)["records_to_split"], 5001)
+        self.assertEqual(main.apply_split_names(self.other)["records_to_split"], 5001)
+        last = main.records(limit=1, offset=5000, dataset_id=self.other)[0]
+        self.assertEqual((last["learner_name"], last["learner_surname"]), ("Multiple Given Names", "Surname"))
+
+
+class DatasetMigrationTests(unittest.TestCase):
+    def test_legacy_migration_preserves_rows_and_replaces_global_uniqueness(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "legacy.db"
+
+            @contextmanager
+            def test_db():
+                conn = sqlite3.connect(path)
+                conn.row_factory = sqlite3.Row
+                try:
+                    with conn:
+                        yield conn
+                finally:
+                    conn.close()
+
+            with test_db() as conn:
+                conn.execute("CREATE TABLE imports (id TEXT PRIMARY KEY, file_hash TEXT UNIQUE)")
+                conn.execute("CREATE TABLE records (id INTEGER PRIMARY KEY AUTOINCREMENT, id_number TEXT, session_number TEXT, UNIQUE(id_number, session_number))")
+                conn.execute("INSERT INTO imports VALUES ('old','hash')")
+                conn.execute("INSERT INTO records VALUES (42,'ID','S1')")
+                conn.execute("INSERT INTO records VALUES (99,'Deleted','S1')")
+                conn.execute("DELETE FROM records WHERE id=99")
+            with patch.object(main, "db", test_db):
+                main.migrate_datasets()
+                main.migrate_datasets()
+                with test_db() as conn:
+                    self.assertEqual(conn.execute("SELECT id,dataset_id FROM records").fetchone()[:], (42, "default"))
+                    conn.execute("INSERT INTO records(id_number,session_number,dataset_id) VALUES ('ID','S1','other')")
+                    self.assertGreater(conn.execute("SELECT id FROM records WHERE dataset_id='other'").fetchone()[0], 99)
+                    conn.execute("INSERT INTO imports(id,file_hash,dataset_id) VALUES ('new','hash','other')")
+                    self.assertEqual(conn.execute("SELECT COUNT(*) FROM records").fetchone()[0], 2)
+                    with self.assertRaises(sqlite3.IntegrityError):
+                        conn.execute("INSERT INTO records(id_number,session_number,dataset_id) VALUES ('ID','S1','default')")
+
+
+if __name__ == "__main__":
+    unittest.main()

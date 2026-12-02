@@ -1,0 +1,198 @@
+window.authReady = (async () => {
+  const response = await fetch('/auth/me');
+  if (response.status === 401) {
+    window.location.replace('/login');
+    return;
+  }
+  if (!response.ok) { document.body.classList.remove('auth-pending'); return; }
+  const { user } = await response.json();
+  window.authUser = user;
+  document.body.classList.add(`role-${String(user.role || 'user').replaceAll('_', '-')}`);
+  document.dispatchEvent(new CustomEvent('authuserchange', { detail: { user } }));
+  const name = user.display_name || user.email;
+  const profile = document.querySelector('.profile');
+  if (profile) {
+    const initials = name.split(/\s+/).map(part => part[0]).join('').slice(0, 2).toUpperCase();
+    profile.querySelector('span').textContent = initials;
+    profile.querySelector('b').textContent = name;
+    profile.querySelector('small').textContent = user.role === 'admin' ? 'Administrator' : user.role;
+    profile.title = 'Select to sign out';
+    profile.tabIndex = 0;
+    profile.setAttribute('role', 'button');
+    const signOut = async () => {
+      await fetch('/auth/logout', { method: 'POST' });
+      window.location.replace('/login');
+    };
+    profile.addEventListener('click', signOut);
+    profile.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') signOut(); });
+  }
+  const greeting = document.querySelector('.welcome h1');
+  if (greeting) greeting.textContent = `${greeting.textContent.split(',')[0]}, ${name.split(/\s+/)[0]}.`;
+
+  const waitFor = (test, callback, attempts = 80) => {
+    if (test()) return callback();
+    if (attempts > 0) setTimeout(() => waitFor(test, callback, attempts - 1), 100);
+  };
+
+  if (user.role === 'data_capturer') {
+    const navigation = document.querySelector('.sidebar nav');
+    const clearCapturerNavigation = () => navigation?.querySelectorAll('a').forEach(item => item.remove());
+    clearCapturerNavigation();
+    const content = document.querySelector('.content');
+    const workspace = document.createElement('section');
+    workspace.id = 'capturerWorkspace';
+    workspace.innerHTML = `<div class="capturer-heading"><div><span class="section-label">DATA CAPTURE</span><h1>Welcome, ${name.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}</h1><p id="capturerDataset">Loading your assigned dataset…</p></div><button class="primary-btn" id="capturerAdd">+ Add record</button></div><div class="capturer-stats"><article><span>Total entered</span><strong id="capturerTotal">—</strong></article><article><span>Drafts to review</span><strong id="capturerDrafts">—</strong></article><article><span>Submitted</span><strong id="capturerSubmitted">—</strong></article></div><div class="capturer-actions"><button class="secondary-btn" id="capturerReview">Review my records</button><button class="primary-btn" id="capturerSubmit">Submit all drafts</button></div><p class="capturer-note">You can edit or delete draft records. Once submitted, a record is locked and only an administrator can change it.</p><p id="capturerStatus" role="status"></p>`;
+    content.prepend(workspace);
+    const captureDatasetId = () => {
+      const assigned = user.assigned_dataset_ids || [user.assigned_dataset_id].filter(Boolean);
+      const selected = window.selectedDataset?.();
+      return assigned.includes(selected) ? selected : assigned[0];
+    };
+    const refresh = async () => {
+      try {
+        const datasetId = captureDatasetId();
+        const response = await fetch(`/api/capture/summary?dataset_id=${encodeURIComponent(datasetId)}`);
+        const data = await response.json();
+        if (!response.ok) throw Error(data.detail || 'Could not load your capture totals');
+        document.querySelector('#capturerDataset').textContent = `Assigned dataset: ${data.dataset.name}`;
+        document.querySelector('#capturerTotal').textContent = Number(data.total).toLocaleString();
+        document.querySelector('#capturerDrafts').textContent = Number(data.drafts).toLocaleString();
+        document.querySelector('#capturerSubmitted').textContent = Number(data.submitted).toLocaleString();
+        document.querySelector('#capturerSubmit').disabled = false;
+      } catch (error) { document.querySelector('#capturerStatus').textContent = error.message; }
+    };
+    waitFor(() => typeof window.openNewRecord === 'function', () => {
+      document.querySelector('#capturerAdd').onclick = () => window.openNewRecord(false);
+      document.querySelector('#capturerReview').onclick = () => window.openRecordViewer();
+    });
+    document.querySelector('#capturerSubmit').onclick = async event => {
+      const button = event.currentTarget;
+      const status = document.querySelector('#capturerStatus');
+      button.disabled = true;
+      status.textContent = '';
+      try {
+      const datasetId = captureDatasetId();
+      const summaryResponse = await fetch(`/api/capture/summary?dataset_id=${encodeURIComponent(datasetId)}`);
+        const summary = await summaryResponse.json();
+        if (!summaryResponse.ok) throw Error(summary.detail || 'Could not check for drafts');
+        if (!summary.drafts) {
+          status.textContent = 'There are no draft records to submit.';
+          return;
+        }
+        const accepted = window.confirmActionInPage
+          ? await window.confirmActionInPage('Submit all draft records? You will no longer be able to edit or delete them.', 'Submit drafts')
+          : window.confirm('Submit all draft records? You will no longer be able to edit or delete them.');
+        if (!accepted) return;
+        const response = await fetch(`/api/records/submit?dataset_id=${encodeURIComponent(datasetId)}`, { method: 'POST' });
+        const data = await response.json();
+        if (!response.ok) throw Error(data.detail || 'Submission failed');
+        status.textContent = `${data.submitted} record${data.submitted === 1 ? '' : 's'} submitted.`;
+      } catch (error) {
+        status.textContent = error.message || 'Submission failed. Please try again.';
+      } finally {
+        await refresh();
+      }
+    };
+    document.addEventListener('recordschange', refresh);
+    document.addEventListener('datasetchange', refresh);
+    refresh();
+  }
+
+  if (user.role === 'admin') {
+    waitFor(() => document.querySelector('#utilityModal') && document.querySelector('.sidebar nav'), () => {
+      const link = document.createElement('a');
+      link.id = 'dataCapturersNav';
+      link.href = '#data-capturers';
+      link.innerHTML = '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="3"/><path d="M6.5 19v-1.5a5.5 5.5 0 0 1 11 0V19M4 5v14M2 7h4M2 12h4M2 17h4"/></svg><span>Data capturers</span>';
+      const navigation = document.querySelector('.sidebar nav');
+      navigation.append(link);
+      const keepLast = new MutationObserver(() => {
+        if (navigation.lastElementChild !== link) navigation.append(link);
+      });
+      keepLast.observe(navigation, { childList: true });
+      link.onclick = async event => {
+        event.preventDefault();
+        const modal = document.querySelector('#utilityModal'), body = document.querySelector('#utilityBody');
+        modal.classList.add('capturer-management-modal');
+        document.body.classList.add('capturer-management-view');
+        const leaveCapturerView = () => { modal.classList.remove('capturer-management-modal'); document.body.classList.remove('capturer-management-view'); };
+        modal.querySelector('#utilityClose')?.addEventListener('click', leaveCapturerView, { once: true });
+        modal.querySelector('.modal-backdrop')?.addEventListener('click', leaveCapturerView, { once: true });
+        document.querySelector('#utilityLabel').textContent = 'USER MANAGEMENT';
+        document.querySelector('#utilityTitle').textContent = 'Data capturer dashboard';
+        body.innerHTML = '<p>Loading users and datasets…</p>'; modal.classList.remove('hidden');
+        try {
+          const [dashboardResponse, datasetsResponse] = await Promise.all([fetch('/auth/capture-dashboard'), fetch('/api/datasets')]);
+          const capturers = await dashboardResponse.json(), datasets = await datasetsResponse.json();
+          const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+          const date = value => value ? new Date(value).toLocaleString('en-ZA', {dateStyle:'medium', timeStyle:'short'}) : 'No records yet';
+          body.innerHTML = `<div class="capturer-dashboard-toolbar"><label>Search data capturers<input id="capturerDashboardSearch" type="search" placeholder="Search any field"></label><span id="capturerDashboardCount">${capturers.length.toLocaleString()} data capturer${capturers.length===1?'':'s'} · ${capturers.reduce((sum,item)=>sum+Number(item.total_records||0),0).toLocaleString()} records</span><button type="button" class="secondary-btn" id="showCapturerCreate">+ Add data capturer</button></div><form id="capturerCreateForm" class="capturer-create" autocomplete="off" hidden><label>Full name<input name="display_name" required minlength="2" autocomplete="off"></label><label>Email address<input name="email" type="email" required autocomplete="off"></label><label>Temporary password<input name="password" type="password" required minlength="14" autocomplete="new-password"><small>At least 14 characters</small></label><fieldset class="dataset-assignments"><legend>Assigned datasets</legend><div>${datasets.map(item => `<label><input type="checkbox" name="assigned_dataset_ids" value="${esc(item.id)}"> ${esc(item.name)}</label>`).join('')}</div></fieldset><button class="primary-btn" type="submit">Create data capturer</button><button class="secondary-btn" type="button" id="cancelCapturerCreate">Cancel</button><p id="capturerCreateStatus" role="status"></p></form><section class="capturer-dashboard"><div class="capturer-dashboard-table"><table><thead><tr><th>DATA CAPTURER</th><th>ASSIGNED DATASETS</th><th>TOTAL RECORDS</th><th>DRAFTS</th><th>SUBMITTED</th><th>LAST CAPTURE</th><th>ACTIONS</th></tr></thead><tbody>${capturers.map(item=>`<tr data-capturer-row data-search="${esc([item.display_name,item.email,item.dataset_name,item.total_records,item.draft_records,item.submitted_records].join(' ').toLowerCase())}"><td><b>${esc(item.display_name)}</b><small>${esc(item.email)}</small></td><td>${esc(item.dataset_name||'Not assigned')}</td><td>${Number(item.total_records||0).toLocaleString()}</td><td>${Number(item.draft_records||0).toLocaleString()}</td><td>${Number(item.submitted_records||0).toLocaleString()}</td><td>${esc(date(item.last_capture_at))}</td><td><button type="button" class="secondary-btn" data-edit-capturer="${item.id}">Manage datasets</button><button type="button" class="secondary-btn" data-view-capturer="${item.id}">View records</button></td></tr>`).join('')||'<tr><td colspan="7">No data capturers created yet.</td></tr>'}</tbody></table></div></section>`;
+          const createForm = document.querySelector('#capturerCreateForm');
+          document.querySelector('#showCapturerCreate').onclick = () => { createForm.hidden = false; document.querySelector('#showCapturerCreate').hidden = true; createForm.elements.display_name.focus(); };
+          document.querySelector('#cancelCapturerCreate').onclick = () => { createForm.hidden = true; document.querySelector('#showCapturerCreate').hidden = false; };
+          document.querySelector('#capturerDashboardSearch').oninput = searchEvent => {
+            const term = searchEvent.target.value.trim().toLowerCase(); let visible = 0;
+            body.querySelectorAll('[data-capturer-row]').forEach(row => { const match = row.dataset.search.includes(term); row.hidden = !match; if(match) visible++; });
+            document.querySelector('#capturerDashboardCount').textContent = `${visible.toLocaleString()} matching / ${capturers.length.toLocaleString()} total data capturers`;
+          };
+          document.querySelector('#capturerCreateForm').onsubmit = async submitEvent => {
+            submitEvent.preventDefault(); const button = submitEvent.submitter; button.disabled = true;
+            const formData = new FormData(submitEvent.target), payload = Object.fromEntries(formData);
+            payload.assigned_dataset_ids = formData.getAll('assigned_dataset_ids');
+            if (!payload.assigned_dataset_ids.length) { document.querySelector('#capturerCreateStatus').textContent = 'Select at least one dataset.'; button.disabled = false; return; }
+            const createResponse = await fetch('/auth/users', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)});
+            const result = await createResponse.json();
+            document.querySelector('#capturerCreateStatus').textContent = createResponse.ok ? 'Data capturer created.' : (result.detail || 'Could not create user');
+            if (createResponse.ok) setTimeout(() => link.click(), 500); else button.disabled = false;
+          };
+          body.querySelectorAll('[data-edit-capturer]').forEach(button => button.onclick = async () => {
+            const target = capturers.find(item => String(item.id) === button.dataset.editCapturer);
+            if (!target) return;
+            button.disabled = true;
+            try {
+              const response = await fetch('/api/datasets', {cache:'no-store'});
+              const latestDatasets = await response.json();
+              if (!response.ok) throw Error(latestDatasets.detail || 'Could not load the current dataset list');
+              datasets.splice(0, datasets.length, ...latestDatasets);
+            } catch (error) {
+              window.alert(error.message);
+              button.disabled = false;
+              return;
+            }
+            button.disabled = false;
+            document.querySelector('#utilityTitle').textContent = `Datasets for ${target.display_name}`;
+            body.innerHTML = `<button type="button" id="capturerAssignmentsBack" class="secondary-btn">Back to dashboard</button><p class="assignment-help">Choose the datasets this data capturer should be able to access. They can switch between assigned datasets when entering records.</p><form id="capturerAssignmentsForm" class="capturer-create"><fieldset class="dataset-assignments"><legend>Assigned datasets</legend><div>${datasets.map(item => `<label><input type="checkbox" name="assigned_dataset_ids" value="${esc(item.id)}" ${(target.assigned_dataset_ids||[target.assigned_dataset_id]).includes(item.id)?'checked':''}> <span>${esc(item.name)}</span></label>`).join('')}</div></fieldset><button class="primary-btn" type="submit">Save assignments</button><p id="capturerAssignmentsStatus" role="status"></p></form>`;
+            document.querySelector('#capturerAssignmentsBack').onclick = () => link.click();
+            document.querySelector('#capturerAssignmentsForm').onsubmit = async event => {
+              event.preventDefault();
+              const formData = new FormData(event.currentTarget), assigned_dataset_ids = formData.getAll('assigned_dataset_ids');
+              const saveButton = event.submitter; saveButton.disabled = true;
+              if (!assigned_dataset_ids.length) { document.querySelector('#capturerAssignmentsStatus').textContent = 'Select at least one dataset.'; saveButton.disabled = false; return; }
+              try {
+                const response = await fetch(`/auth/users/${target.id}/datasets`, {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({assigned_dataset_ids})});
+                const result = await response.json();
+                if (!response.ok) throw Error(result.detail || 'Could not save dataset assignments');
+                document.querySelector('#capturerAssignmentsStatus').textContent = 'Dataset assignments saved.';
+                setTimeout(() => link.click(), 400);
+              } catch (error) { document.querySelector('#capturerAssignmentsStatus').textContent = error.message; saveButton.disabled = false; }
+            };
+          });
+          body.querySelectorAll('[data-view-capturer]').forEach(button => button.onclick = async () => {
+            button.disabled = true;
+            const response = await fetch(`/auth/users/${button.dataset.viewCapturer}/captured-records`);
+            const data = await response.json();
+            if (!response.ok) { button.disabled = false; return; }
+            document.querySelector('#utilityTitle').textContent = `${data.capturer.display_name}'s records`;
+            body.innerHTML = `<button type="button" id="captureDashboardBack">Back to dashboard</button><div class="capturer-record-summary"><b>${data.records.length.toLocaleString()} captured records</b><span>${esc(capturers.find(item=>item.id===data.capturer.id)?.dataset_name||'Assigned dataset')}</span></div><div class="capturer-dashboard-table"><table><thead><tr><th>LEARNER</th><th>ID NUMBER</th><th>SESSION</th><th>PROVINCE</th><th>CAPTURED</th><th>STATUS</th><th></th></tr></thead><tbody>${data.records.map(record=>`<tr><td>${esc([record.learner_name,record.learner_surname].filter(Boolean).join(' ')||'Unnamed learner')}</td><td>${esc(record.id_number||'—')}</td><td>${esc(record.session_number||'—')}</td><td>${esc(record.province||'—')}</td><td>${esc(date(record.captured_at||record.submitted_at||record.session_date))}</td><td><span class="capture-status ${record.capture_status}">${esc(record.capture_status||'submitted')}</span></td><td><button type="button" class="text-link" data-open-captured-record="${record.id}" data-dataset-id="${esc(record.dataset_id||data.capturer.assigned_dataset_id)}" data-capturer-user-id="${data.capturer.id}">Open</button></td></tr>`).join('')||'<tr><td colspan="7">No records captured yet.</td></tr>'}</tbody></table></div>`;
+            document.querySelector('#captureDashboardBack').onclick = () => link.click();
+            body.querySelectorAll('[data-open-captured-record]').forEach(openButton => openButton.onclick = () => window.openRecordViewer?.(openButton.dataset.openCapturedRecord, openButton.dataset.datasetId, openButton.dataset.capturerUserId));
+          });
+        } catch { body.innerHTML = '<p role="alert">Could not load data capturers.</p>'; }
+      };
+    });
+  }
+  document.body.classList.remove('auth-pending');
+})().catch(error => {
+  console.error('Could not initialize the signed-in page', error);
+  document.body.classList.remove('auth-pending');
+});
