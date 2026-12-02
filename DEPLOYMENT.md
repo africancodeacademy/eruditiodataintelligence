@@ -2,6 +2,8 @@
 
 This repository is **not yet ready for a production deployment**. The current app uses local SQLite and local disk for operational data. Vercel functions have temporary local storage, so deploying it as-is can lose or split data between function instances. The files in this commit only prevent local data and secrets from being sent to Git or Vercel; they do not migrate the application to Supabase.
 
+A draft Postgres schema is in [`supabase/migrations/20261202120000_initial_schema.sql`](supabase/migrations/20261202120000_initial_schema.sql). It mirrors the current SQLite tables and enables RLS without adding browser-facing policies. **Do not apply it yet**: the backend still expects SQLite, and no SQLite-to-Postgres data migration exists. Applying the schema alone will not connect the app.
+
 ## Current storage and deployment blockers
 
 - `backend/main.py` opens `data/eruditio.db` with SQLite and initializes/migrates tables when the module is imported. The app has many SQLite-specific queries and schema operations.
@@ -19,7 +21,7 @@ Do not add production Vercel environment variables or point a live domain at thi
 3. Decide whether Supabase Auth replaces the custom account/session implementation or whether the existing auth remains on Postgres. Enforce authorization on every API route, including dataset membership, and define how the initial administrator is provisioned.
 4. Move long-running imports out of request-local background tasks into a durable worker/queue pattern. Persist job status so progress survives cold starts and concurrent instances.
 5. Replace process-local rate limiting and scheduled cleanup with shared/durable equivalents. Confirm scheduled cleanup and recycle-bin expiration behavior.
-6. Add and apply reviewed Supabase SQL migrations, including Row Level Security policies if browser clients access Supabase directly. The current frontend calls this FastAPI backend, so service-role keys must never be placed in browser code.
+6. Review and adapt the draft migration to the final database/auth design. Add and apply versioned Supabase SQL migrations only after the backend adapter and data migration are ready. Keep RLS enabled. If browser clients ever access Supabase directly, add narrowly scoped, tested policies. The current frontend calls this FastAPI backend, so privileged database credentials must never be placed in browser code.
 7. Add a Vercel FastAPI entrypoint and file-inclusion/routing configuration, then configure production environment variables in Vercel. Include the frontend assets and verify the app has no dependency on local writable paths at import or runtime.
 8. Initialize Git locally, review the staged file list for learner data and secrets, create a private GitHub repository, add its remote, and push only after the database and storage migration is ready.
 
