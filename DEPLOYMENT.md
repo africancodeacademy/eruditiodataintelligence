@@ -10,7 +10,7 @@ A draft Postgres schema is in [`supabase/migrations/20261202120000_initial_schem
 - Locally, workbook uploads are written to `data/uploads/`. When Supabase Storage is configured, uploads are saved in the private `private-imports` bucket and their object keys are recorded in Postgres. On Vercel, all three `SUPABASE_*` settings are required; there is no local-disk fallback.
 - Import progress, cancellation flags, rate-limit counters and background cleanup currently live in process memory or process-local tasks. They are not shared across serverless instances.
 - Authentication, user accounts, sessions and dataset assignments use the app's own tables. Supabase Auth is not wired into the app.
-- The GitHub repository is connected and contains the app and schema draft. Database adapter work is in progress locally until committed.
+- The GitHub repository is connected and contains the app and schema draft. `pyproject.toml` now points Vercel at the FastAPI app in `backend.main`; `.python-version` selects Python 3.12.
 
 Do not add production Vercel environment variables or point a live domain at this version. The storage and identity migration must be implemented and reviewed first.
 
@@ -22,7 +22,7 @@ Do not add production Vercel environment variables or point a live domain at thi
 4. Move long-running imports out of request-local background tasks into a durable worker/queue pattern. Persist job status so progress survives cold starts and concurrent instances.
 5. Replace process-local rate limiting and scheduled cleanup with shared/durable equivalents. Confirm scheduled cleanup and recycle-bin expiration behavior.
 6. Review and adapt the draft migration to the final database/auth design. Add and apply versioned Supabase SQL migrations only after the backend adapter and data migration are ready. Keep RLS enabled. If browser clients ever access Supabase directly, add narrowly scoped, tested policies. The current frontend calls this FastAPI backend, so privileged database credentials must never be placed in browser code.
-7. Add a Vercel FastAPI entrypoint and file-inclusion/routing configuration, then configure production environment variables in Vercel. Include the frontend assets and verify the app has no dependency on local writable paths at import or runtime.
+7. A Vercel FastAPI entrypoint and Python version are configured. Connect the GitHub repo to a Vercel preview project and confirm the frontend assets and API routes are included. The project must still be checked for dependencies on local writable paths before production.
 8. Keep reviewing the staged file list before each push. Local SQLite data, uploads, secrets and generated review artifacts are ignored.
 
 ## Environment variables
@@ -32,6 +32,8 @@ Use Vercel's encrypted environment variable settings for deployment secrets. Do 
 The app reads `DATABASE_URL` as a server-side Postgres connection string. For Vercel, use Supabase's transaction pooler connection string, keep the password private, and store it only in Vercel's encrypted environment settings or a local ignored `.env`. The Postgres connection requires TLS and disables server-side prepared statements for transaction pooler compatibility. Set `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, and `SUPABASE_STORAGE_BUCKET=private-imports` for the private workbook bucket. The service role key is highly privileged and must remain server-side. The app also uses the production settings documented in `.env.example` (`APP_ENV`, `AUTH_ENABLED`, admin bootstrap settings, allowed origins/hosts, cookie security and optional OpenAI key).
 
 After the backend conversion is reviewed, apply the SQL migration in Supabase, back up the SQLite database, then run `python scripts/migrate_sqlite_to_postgres.py` for a read-only dry run. The script only prints row counts and refuses non-empty target tables. Add `--apply` only when the target is correct and empty; the copy runs in one Postgres transaction and does not upload original workbook files to Storage.
+
+For a Vercel preview, connect the GitHub repository at its root. Vercel's current FastAPI support accepts a custom entrypoint through `tool.vercel.entrypoint`; this project uses `backend.main:app`. Do not add production secrets until schema and runtime behavior have been verified against a separate staging Supabase project.
 
 ## Safe GitHub handoff
 
