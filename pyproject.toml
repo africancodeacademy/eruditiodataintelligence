@@ -1,2 +1,17 @@
+[project]
+name = "eruditio-data-hub"
+version = "1.0.0"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi==0.115.6",
+    "uvicorn[standard]==0.34.0",
+    "python-multipart==0.0.20",
+    "pandas==2.2.3",
+    "openpyxl==3.1.5",
+    "pydantic==2.10.4",
+    "PyMuPDF==1.28.2",
+    "psycopg[binary]==3.3.9",
+]
+
 [tool.vercel]
 entrypoint = "backend.main:app"
