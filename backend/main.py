@@ -640,8 +640,10 @@ async def upload(background_tasks: BackgroundTasks, file: UploadFile = File(...)
     if not file.filename or not file.filename.lower().endswith(".xlsx"):
         raise HTTPException(400, "Upload an Excel workbook (.xlsx)")
     payload = await file.read()
-    if len(payload) > 25 * 1024 * 1024:
-        raise HTTPException(413, "Workbook exceeds the 25 MB upload limit")
+    # Keep below Vercel's 4.5 MB function request-body limit, including the
+    # multipart/form-data envelope around the workbook bytes.
+    if len(payload) > 4 * 1024 * 1024:
+        raise HTTPException(413, "Workbook exceeds the 4 MiB upload limit")
     digest = hashlib.sha256(payload).hexdigest()
     try:
         mapping = json.loads(mapping_json)
