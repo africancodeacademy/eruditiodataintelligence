@@ -28,6 +28,16 @@ create table if not exists public.auth_sessions (
 );
 create index if not exists idx_auth_sessions_expiry on public.auth_sessions (expires_at);
 
+-- Source workbooks may contain personal information. Keep the bucket private;
+-- the backend uses its server-only service role credential for object writes.
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('private-imports', 'private-imports', false, 26214400,
+  array['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'])
+on conflict (id) do update set
+  public = false,
+  file_size_limit = excluded.file_size_limit,
+  allowed_mime_types = excluded.allowed_mime_types;
+
 create table if not exists public.user_datasets (
   user_id bigint not null references public.users(id) on delete cascade,
   dataset_id text not null references public.datasets(id) on delete cascade,
@@ -40,6 +50,7 @@ create table if not exists public.imports (
   dataset_id text not null default 'default' references public.datasets(id),
   filename text,
   file_hash text,
+  storage_path text,
   headers_json text,
   status text,
   total_rows integer default 0,

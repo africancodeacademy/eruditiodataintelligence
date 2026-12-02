@@ -26,6 +26,7 @@ from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from backend import recycle_bin
 from backend import auth
+from backend import object_storage
 from backend.database import columns as database_columns, column_names as database_column_names, connect_postgres
 from backend.identity import derive_identity, custom_identifier
 
@@ -49,6 +50,9 @@ def set_import_progress(import_id: str, phase: str, processed: int = 0, total: i
         IMPORT_PROGRESS[import_id] = {"phase": phase, "processed_rows": processed, "total_rows": total}
 
 config_errors = auth.production_config_errors()
+storage_error = object_storage.configuration_error()
+if storage_error:
+    config_errors.append(storage_error)
 if config_errors:
     raise RuntimeError("Invalid production configuration: " + "; ".join(config_errors))
 
@@ -183,7 +187,7 @@ def init_db():
         auth.initialize(c)
         recycle_bin.initialize(c)
         c.executescript("""
-        CREATE TABLE IF NOT EXISTS imports (id TEXT PRIMARY KEY, filename TEXT, file_hash TEXT UNIQUE, headers_json TEXT, status TEXT,
+        CREATE TABLE IF NOT EXISTS imports (id TEXT PRIMARY KEY, filename TEXT, file_hash TEXT UNIQUE, headers_json TEXT, storage_path TEXT, status TEXT,
           total_rows INTEGER DEFAULT 0, valid_rows INTEGER DEFAULT 0, rejected_rows INTEGER DEFAULT 0,
           created_at TEXT, completed_at TEXT, error TEXT);
         CREATE TABLE IF NOT EXISTS records (id INTEGER PRIMARY KEY AUTOINCREMENT, import_id TEXT, record_number TEXT,
@@ -204,6 +208,7 @@ def init_db():
         for column, kind in (("created_by_user_id", "INTEGER"), ("capture_status", "TEXT NOT NULL DEFAULT 'submitted'"), ("submitted_at", "TEXT"), ("captured_at", "TEXT")):
             if column not in columns: c.execute(f"ALTER TABLE records ADD COLUMN {column} {kind}")
         if "headers_json" not in {row[1] for row in c.execute("PRAGMA table_info(imports)")}: c.execute("ALTER TABLE imports ADD COLUMN headers_json TEXT")
+        if "storage_path" not in {row[1] for row in c.execute("PRAGMA table_info(imports)")}: c.execute("ALTER TABLE imports ADD COLUMN storage_path TEXT")
         c.executescript("""
         CREATE INDEX IF NOT EXISTS idx_records_record_number ON records(record_number);
         CREATE INDEX IF NOT EXISTS idx_records_learner_name ON records(learner_name);
@@ -634,7 +639,10 @@ async def upload(background_tasks: BackgroundTasks, file: UploadFile = File(...)
     require_dataset(dataset_id)
     if not file.filename or not file.filename.lower().endswith(".xlsx"):
         raise HTTPException(400, "Upload an Excel workbook (.xlsx)")
-    payload = await file.read(); digest = hashlib.sha256(payload).hexdigest()
+    payload = await file.read()
+    if len(payload) > 25 * 1024 * 1024:
+        raise HTTPException(413, "Workbook exceeds the 25 MB upload limit")
+    digest = hashlib.sha256(payload).hexdigest()
     try:
         mapping = json.loads(mapping_json)
     except json.JSONDecodeError as exc:
@@ -667,8 +675,18 @@ async def upload(background_tasks: BackgroundTasks, file: UploadFile = File(...)
         import_id = str(uuid.uuid4())
         CANCEL_FLAGS[import_id] = threading.Event()
         set_import_progress(import_id, "queued")
-        conn.execute("INSERT INTO imports(id,filename,file_hash,status,created_at,dataset_id) VALUES (?,?,?,?,?,?)", (import_id, file.filename, digest, "processing", datetime.now(timezone.utc).isoformat(), dataset_id))
-    (UPLOAD_DIR / f"{import_id}-{Path(file.filename).name}").write_bytes(payload)
+        storage_path = f"imports/{dataset_id}/{import_id}/{Path(file.filename).name}"
+        conn.execute("INSERT INTO imports(id,filename,file_hash,status,created_at,dataset_id,storage_path) VALUES (?,?,?,?,?,?,?)", (import_id, file.filename, digest, "processing", datetime.now(timezone.utc).isoformat(), dataset_id, storage_path))
+    try:
+        if object_storage.ENABLED:
+            await asyncio.to_thread(object_storage.upload, storage_path, payload)
+        else:
+            (UPLOAD_DIR / f"{import_id}-{Path(file.filename).name}").write_bytes(payload)
+    except RuntimeError as exc:
+        with DB_LOCK, db() as conn:
+            conn.execute("DELETE FROM imports WHERE id=?", (import_id,))
+        CANCEL_FLAGS.pop(import_id, None)
+        raise HTTPException(502, "Workbook could not be saved to durable storage") from exc
     background_tasks.add_task(process_import, import_id, payload, file.filename, dataset_id, mapping)
     return {"id": import_id, "status": "processing", "filename": file.filename}
 

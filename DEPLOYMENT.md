@@ -1,13 +1,13 @@
 # Vercel, Supabase and GitHub deployment preparation
 
-This repository is **not yet ready for a production deployment**. The app now has an optional Psycopg Postgres connection selected by `DATABASE_URL`, while SQLite remains the local default. The full route and transaction conversion still needs verification, uploaded workbooks still use local disk, and imports still use in-process jobs. Vercel functions have temporary local storage, so deploying before those parts are migrated can lose or split data between function instances.
+This repository is **not yet ready for a production deployment**. The app now has an optional Psycopg Postgres connection selected by `DATABASE_URL`, while SQLite remains the local default. The full route and transaction conversion still needs verification, and imports still use in-process jobs. Vercel functions have temporary local storage, so deploying before the import worker is migrated can lose or split data between function instances.
 
 A draft Postgres schema is in [`supabase/migrations/20261202120000_initial_schema.sql`](supabase/migrations/20261202120000_initial_schema.sql), and [`scripts/migrate_sqlite_to_postgres.py`](scripts/migrate_sqlite_to_postgres.py) provides a dry-run-first data copy. The schema mirrors the current SQLite tables and enables RLS without browser-facing policies. The Postgres path has not yet been verified against a live Supabase project. Do not apply the migration or copy production data until the backend conversion has been checked.
 
 ## Current storage and deployment blockers
 
 - When `DATABASE_URL` is absent, `backend/main.py` opens `data/eruditio.db` with SQLite and initializes/migrates tables when the module is imported. When it is present, the app expects the Supabase Postgres schema to have been applied and does not run the SQLite schema migrations.
-- Workbook uploads are written to `data/uploads/` on the application filesystem. Vercel's function filesystem is read-only except for temporary `/tmp` storage, which is not durable.
+- Locally, workbook uploads are written to `data/uploads/`. When Supabase Storage is configured, uploads are saved in the private `private-imports` bucket and their object keys are recorded in Postgres. On Vercel, all three `SUPABASE_*` settings are required; there is no local-disk fallback.
 - Import progress, cancellation flags, rate-limit counters and background cleanup currently live in process memory or process-local tasks. They are not shared across serverless instances.
 - Authentication, user accounts, sessions and dataset assignments use the app's own tables. Supabase Auth is not wired into the app.
 - The GitHub repository is connected and contains the app and schema draft. Database adapter work is in progress locally until committed.
@@ -17,7 +17,7 @@ Do not add production Vercel environment variables or point a live domain at thi
 ## Work required before production
 
 1. Migrate SQLite schema, migrations and query code to Supabase Postgres. Preserve dataset scoping, uniqueness constraints, recycle-bin retention, user assignments and transactional behavior. Use a Supabase connection pooler suitable for serverless functions; keep its connection string server-side.
-2. Move workbook files to a private Supabase Storage bucket. Store object keys and metadata in Postgres, enforce upload size/type limits, and use short-lived signed URLs where file access is needed.
+2. The app now stores workbook files in a private Supabase Storage bucket when configured, records object keys in Postgres, and caps uploads at 25 MB. Verify the bucket migration and upload path against a staging project before production. Add object cleanup/retention and short-lived signed URLs only if users need to retrieve source workbooks.
 3. Decide whether Supabase Auth replaces the custom account/session implementation or whether the existing auth remains on Postgres. Enforce authorization on every API route, including dataset membership, and define how the initial administrator is provisioned.
 4. Move long-running imports out of request-local background tasks into a durable worker/queue pattern. Persist job status so progress survives cold starts and concurrent instances.
 5. Replace process-local rate limiting and scheduled cleanup with shared/durable equivalents. Confirm scheduled cleanup and recycle-bin expiration behavior.
@@ -29,7 +29,7 @@ Do not add production Vercel environment variables or point a live domain at thi
 
 Use Vercel's encrypted environment variable settings for deployment secrets. Do not commit values in `.env` or add a Supabase service-role key to `.env.example`.
 
-The app reads `DATABASE_URL` as a server-side Postgres connection string. For Vercel, use Supabase's transaction pooler connection string, keep the password private, and store it only in Vercel's encrypted environment settings or a local ignored `.env`. The Postgres connection requires TLS and disables server-side prepared statements for transaction pooler compatibility. The app also uses the production settings documented in `.env.example` (`APP_ENV`, `AUTH_ENABLED`, admin bootstrap settings, allowed origins/hosts, cookie security and optional OpenAI key). `DATABASE_URL` alone does not complete the migration or configure Supabase Storage.
+The app reads `DATABASE_URL` as a server-side Postgres connection string. For Vercel, use Supabase's transaction pooler connection string, keep the password private, and store it only in Vercel's encrypted environment settings or a local ignored `.env`. The Postgres connection requires TLS and disables server-side prepared statements for transaction pooler compatibility. Set `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, and `SUPABASE_STORAGE_BUCKET=private-imports` for the private workbook bucket. The service role key is highly privileged and must remain server-side. The app also uses the production settings documented in `.env.example` (`APP_ENV`, `AUTH_ENABLED`, admin bootstrap settings, allowed origins/hosts, cookie security and optional OpenAI key).
 
 After the backend conversion is reviewed, apply the SQL migration in Supabase, back up the SQLite database, then run `python scripts/migrate_sqlite_to_postgres.py` for a read-only dry run. The script only prints row counts and refuses non-empty target tables. Add `--apply` only when the target is correct and empty; the copy runs in one Postgres transaction and does not upload original workbook files to Storage.
 
