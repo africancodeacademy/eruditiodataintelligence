@@ -26,10 +26,15 @@ from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from backend import recycle_bin
 from backend import auth
+from backend.database import columns as database_columns, column_names as database_column_names, connect_postgres
 from backend.identity import derive_identity, custom_identifier
 
 ROOT = Path(__file__).resolve().parents[1]
-DATA_DIR = ROOT / "data"
+DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
+IS_VERCEL = os.getenv("VERCEL", "").lower() in {"1", "true"}
+if IS_VERCEL and not DATABASE_URL:
+    raise RuntimeError("DATABASE_URL is required on Vercel; local SQLite storage is not durable there.")
+DATA_DIR = Path(os.getenv("APP_DATA_DIR", "/tmp/eruditio-data" if IS_VERCEL else str(ROOT / "data")))
 UPLOAD_DIR = DATA_DIR / "uploads"
 DB_PATH = DATA_DIR / "eruditio.db"
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
@@ -157,11 +162,23 @@ POWERBI_COLUMNS = (
 )
 
 def db():
+    if DATABASE_URL:
+        return connect_postgres(DATABASE_URL)
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     return conn
 
 def init_db():
+    if DATABASE_URL:
+        with db() as c:
+            if not c.execute("SELECT to_regclass('public.datasets')").fetchone()[0]:
+                raise RuntimeError("Supabase schema is not installed. Apply the reviewed migration before starting the app.")
+            c.execute(
+                "INSERT INTO datasets(id,name,created_at) VALUES (?,?,?) ON CONFLICT(id) DO NOTHING",
+                ("default", "Financial Education Trainning", datetime.now(timezone.utc).isoformat()),
+            )
+            auth.initialize(c)
+        return
     with db() as c:
         auth.initialize(c)
         recycle_bin.initialize(c)
@@ -240,7 +257,7 @@ def migrate_datasets():
 
 init_db()
 with db() as _schema_db:
-    RECORD_COLUMNS = {r[1] for r in _schema_db.execute("PRAGMA table_info(records)")}
+RECORD_COLUMNS = database_columns(_schema_db, "records")
 IMPORT_FIELDS = sorted(RECORD_COLUMNS - {"id", "dataset_id", "import_id", "validation_status", "validation_errors", "raw_json"})
 
 def require_dataset(dataset_id: str):
@@ -548,7 +565,7 @@ def process_import(import_id: str, payload: bytes, filename: str, dataset_id: st
             IMPORT_PROGRESS.pop(import_id, None)
 
 @app.get("/api/health")
-def health(): return {"status": "ok", "database": "sqlite-local"}
+def health(): return {"status": "ok", "database": "supabase-postgres" if DATABASE_URL else "sqlite-local"}
 
 @app.get("/api/template")
 def download_template():
@@ -922,7 +939,7 @@ def records_excel(dataset_id: str = "default"):
     require_dataset(dataset_id)
     with db() as conn:
         rows = [dict(row) for row in conn.execute("SELECT * FROM records WHERE dataset_id=? ORDER BY id", (dataset_id,))]
-        schema_columns = [row[1] for row in conn.execute("PRAGMA table_info(records)")]
+        schema_columns = database_column_names(conn, "records")
     # Export every meaningful record field. Internal database plumbing is not
     # useful to a data capturer, while surname is folded into the single name
     # column requested for the workbook contract.
@@ -1054,7 +1071,7 @@ async def create_record(payload: dict, dataset_id: str = "default", request: Req
         latest = conn.execute("SELECT id FROM imports WHERE dataset_id=? ORDER BY created_at DESC LIMIT 1", (dataset_id,)).fetchone()
         values["import_id"] = latest["id"] if latest else None
         values["dataset_id"] = dataset_id
-        columns = {row[1] for row in conn.execute("PRAGMA table_info(records)")}
+        columns = database_columns(conn, "records")
         if "created_by_user_id" in columns:
             values["created_by_user_id"] = user["id"]
             values["capture_status"] = "draft" if user.get("role") == "data_capturer" else "submitted"
@@ -1082,7 +1099,7 @@ async def create_form_response(payload: dict, dataset_id: str = "default", reque
     values["raw_json"] = json.dumps(payload, ensure_ascii=False)
     values["validation_status"] = "validated"; values["validation_errors"] = None; values["dataset_id"] = dataset_id
     with db() as conn:
-        columns = {row[1] for row in conn.execute("PRAGMA table_info(records)")}
+        columns = database_columns(conn, "records")
         if "created_by_user_id" in columns:
             values["created_by_user_id"] = user["id"]
             values["capture_status"] = "draft" if user.get("role") == "data_capturer" else "submitted"

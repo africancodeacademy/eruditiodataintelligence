@@ -1,16 +1,16 @@
 # Vercel, Supabase and GitHub deployment preparation
 
-This repository is **not yet ready for a production deployment**. The current app uses local SQLite and local disk for operational data. Vercel functions have temporary local storage, so deploying it as-is can lose or split data between function instances. The files in this commit only prevent local data and secrets from being sent to Git or Vercel; they do not migrate the application to Supabase.
+This repository is **not yet ready for a production deployment**. The app now has an optional Psycopg Postgres connection selected by `DATABASE_URL`, while SQLite remains the local default. The full route and transaction conversion still needs verification, uploaded workbooks still use local disk, and imports still use in-process jobs. Vercel functions have temporary local storage, so deploying before those parts are migrated can lose or split data between function instances.
 
-A draft Postgres schema is in [`supabase/migrations/20261202120000_initial_schema.sql`](supabase/migrations/20261202120000_initial_schema.sql). It mirrors the current SQLite tables and enables RLS without adding browser-facing policies. **Do not apply it yet**: the backend still expects SQLite, and no SQLite-to-Postgres data migration exists. Applying the schema alone will not connect the app.
+A draft Postgres schema is in [`supabase/migrations/20261202120000_initial_schema.sql`](supabase/migrations/20261202120000_initial_schema.sql), and [`scripts/migrate_sqlite_to_postgres.py`](scripts/migrate_sqlite_to_postgres.py) provides a dry-run-first data copy. The schema mirrors the current SQLite tables and enables RLS without browser-facing policies. The Postgres path has not yet been verified against a live Supabase project. Do not apply the migration or copy production data until the backend conversion has been checked.
 
 ## Current storage and deployment blockers
 
-- `backend/main.py` opens `data/eruditio.db` with SQLite and initializes/migrates tables when the module is imported. The app has many SQLite-specific queries and schema operations.
+- When `DATABASE_URL` is absent, `backend/main.py` opens `data/eruditio.db` with SQLite and initializes/migrates tables when the module is imported. When it is present, the app expects the Supabase Postgres schema to have been applied and does not run the SQLite schema migrations.
 - Workbook uploads are written to `data/uploads/` on the application filesystem. Vercel's function filesystem is read-only except for temporary `/tmp` storage, which is not durable.
 - Import progress, cancellation flags, rate-limit counters and background cleanup currently live in process memory or process-local tasks. They are not shared across serverless instances.
-- Authentication, user accounts, sessions and dataset assignments are implemented in `backend/auth.py` using the same SQLite database. Supabase Auth is not wired into the app.
-- No Git repository or GitHub remote is configured in this workspace.
+- Authentication, user accounts, sessions and dataset assignments use the app's own tables. Supabase Auth is not wired into the app.
+- The GitHub repository is connected and contains the app and schema draft. Database adapter work is in progress locally until committed.
 
 Do not add production Vercel environment variables or point a live domain at this version. The storage and identity migration must be implemented and reviewed first.
 
@@ -23,20 +23,22 @@ Do not add production Vercel environment variables or point a live domain at thi
 5. Replace process-local rate limiting and scheduled cleanup with shared/durable equivalents. Confirm scheduled cleanup and recycle-bin expiration behavior.
 6. Review and adapt the draft migration to the final database/auth design. Add and apply versioned Supabase SQL migrations only after the backend adapter and data migration are ready. Keep RLS enabled. If browser clients ever access Supabase directly, add narrowly scoped, tested policies. The current frontend calls this FastAPI backend, so privileged database credentials must never be placed in browser code.
 7. Add a Vercel FastAPI entrypoint and file-inclusion/routing configuration, then configure production environment variables in Vercel. Include the frontend assets and verify the app has no dependency on local writable paths at import or runtime.
-8. Initialize Git locally, review the staged file list for learner data and secrets, create a private GitHub repository, add its remote, and push only after the database and storage migration is ready.
+8. Keep reviewing the staged file list before each push. Local SQLite data, uploads, secrets and generated review artifacts are ignored.
 
 ## Environment variables
 
 Use Vercel's encrypted environment variable settings for deployment secrets. Do not commit values in `.env` or add a Supabase service-role key to `.env.example`.
 
-The app currently uses the production settings documented in `.env.example` (`APP_ENV`, `AUTH_ENABLED`, admin bootstrap settings, allowed origins/hosts, cookie security and optional OpenAI key). It does **not** currently read a Supabase URL, Supabase key, or Postgres connection string. Adding those values alone will not connect the app to Supabase.
+The app reads `DATABASE_URL` as a server-side Postgres connection string. For Vercel, use Supabase's transaction pooler connection string, keep the password private, and store it only in Vercel's encrypted environment settings or a local ignored `.env`. The Postgres connection requires TLS and disables server-side prepared statements for transaction pooler compatibility. The app also uses the production settings documented in `.env.example` (`APP_ENV`, `AUTH_ENABLED`, admin bootstrap settings, allowed origins/hosts, cookie security and optional OpenAI key). `DATABASE_URL` alone does not complete the migration or configure Supabase Storage.
+
+After the backend conversion is reviewed, apply the SQL migration in Supabase, back up the SQLite database, then run `python scripts/migrate_sqlite_to_postgres.py` for a read-only dry run. The script only prints row counts and refuses non-empty target tables. Add `--apply` only when the target is correct and empty; the copy runs in one Postgres transaction and does not upload original workbook files to Storage.
 
 ## Safe GitHub handoff
 
 - `.gitignore` excludes `.env*`, local SQLite databases, uploads, logs, Python caches and virtual environments.
 - `.vercelignore` excludes the same local data and credentials from deployment uploads.
 - `.env.example` contains placeholders only; keep actual secrets in the hosting provider.
-- Before the first push, verify the repository root and review `git status` and the complete staged file list. This workspace currently has no `.git` repository or configured remote.
+- Review `git status` and the complete staged file list before each push.
 
 ## References
 

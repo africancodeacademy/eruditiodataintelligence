@@ -83,7 +83,7 @@ are preserved and must be corrected manually if needed.
 `POST` to the same URL applies the split. Record details expose `learner_name`,
 `learner_surname`, `facilitator_name`, and `facilitator_surname` separately.
 
-The API surface is intentionally modular: `/api/imports`, `/api/records`, `/api/stats`, and downloadable `/api/imports/{id}/errors.csv` can later be backed by Supabase Postgres/Auth/Storage and a queue without changing the frontend contract.
+The API surface is intentionally modular: `/api/imports`, `/api/records`, `/api/stats`, and downloadable `/api/imports/{id}/errors.csv` share the same frontend contract in local SQLite mode or when configured with `DATABASE_URL` for Postgres. Supabase Storage and durable import jobs still require separate setup; see [DEPLOYMENT.md](DEPLOYMENT.md).
 
 Dashboard typography uses Untitled UI's Inter font for headings, metrics, tables, controls,
 and dialogs, with shared font tokens in `frontend/typography.css`. Inter is loaded from

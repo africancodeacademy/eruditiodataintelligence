@@ -14,6 +14,7 @@ from typing import Callable
 from fastapi import HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
+from backend.database import is_postgres
 
 SESSION_COOKIE = "eruditio_session"
 SESSION_HOURS = 12
@@ -92,29 +93,30 @@ def _clear_failures(key: str) -> None:
 
 
 def initialize(conn: sqlite3.Connection) -> None:
-    conn.executescript("""
-        CREATE TABLE IF NOT EXISTS users (
-          id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT NOT NULL COLLATE NOCASE UNIQUE,
-          password_hash TEXT NOT NULL, display_name TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'admin',
-          active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, last_login_at TEXT
-        );
-        CREATE TABLE IF NOT EXISTS auth_sessions (
-          token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires_at TEXT NOT NULL,
-          created_at TEXT NOT NULL, FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
-        );
-        CREATE INDEX IF NOT EXISTS idx_auth_sessions_expiry ON auth_sessions(expires_at);
-    """)
-    user_columns = {row[1] for row in conn.execute("PRAGMA table_info(users)")}
-    if "assigned_dataset_id" not in user_columns:
-        conn.execute("ALTER TABLE users ADD COLUMN assigned_dataset_id TEXT")
-    conn.executescript("""
-        CREATE TABLE IF NOT EXISTS user_datasets (
-          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-          dataset_id TEXT NOT NULL REFERENCES datasets(id) ON DELETE CASCADE,
-          PRIMARY KEY(user_id,dataset_id)
-        );
-        CREATE INDEX IF NOT EXISTS idx_user_datasets_dataset ON user_datasets(dataset_id,user_id);
-    """)
+    if not is_postgres(conn):
+        conn.executescript("""
+            CREATE TABLE IF NOT EXISTS users (
+              id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT NOT NULL COLLATE NOCASE UNIQUE,
+              password_hash TEXT NOT NULL, display_name TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'admin',
+              active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, last_login_at TEXT
+            );
+            CREATE TABLE IF NOT EXISTS auth_sessions (
+              token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires_at TEXT NOT NULL,
+              created_at TEXT NOT NULL, FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+            );
+            CREATE INDEX IF NOT EXISTS idx_auth_sessions_expiry ON auth_sessions(expires_at);
+        """)
+        user_columns = {row[1] for row in conn.execute("PRAGMA table_info(users)")}
+        if "assigned_dataset_id" not in user_columns:
+            conn.execute("ALTER TABLE users ADD COLUMN assigned_dataset_id TEXT")
+        conn.executescript("""
+            CREATE TABLE IF NOT EXISTS user_datasets (
+              user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+              dataset_id TEXT NOT NULL REFERENCES datasets(id) ON DELETE CASCADE,
+              PRIMARY KEY(user_id,dataset_id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_user_datasets_dataset ON user_datasets(dataset_id,user_id);
+        """)
     email = os.getenv("ADMIN_EMAIL", "").strip().lower()
     password = os.getenv("ADMIN_PASSWORD", "")
     if email and password and not conn.execute("SELECT id FROM users WHERE email=?", (email,)).fetchone():
@@ -154,7 +156,7 @@ def register(app, db: Callable[[], sqlite3.Connection], frontend_dir) -> None:
         with db() as conn:
             row = conn.execute(
                 "SELECT u.id,u.email,u.display_name,u.role,u.assigned_dataset_id FROM auth_sessions s JOIN users u ON u.id=s.user_id "
-                "WHERE s.token_hash=? AND s.expires_at>? AND u.active=1",
+                "WHERE s.token_hash=? AND s.expires_at>? AND u.active=TRUE",
                 (_token_hash(token), _utcnow().isoformat()),
             ).fetchone()
             if not row:
@@ -239,7 +241,7 @@ def register(app, db: Callable[[], sqlite3.Connection], frontend_dir) -> None:
         if _rate_limited(key):
             raise HTTPException(429, "Too many sign-in attempts. Try again in 15 minutes.")
         with db() as conn:
-            row = conn.execute("SELECT * FROM users WHERE email=? AND active=1", (payload.email.strip().lower(),)).fetchone()
+            row = conn.execute("SELECT * FROM users WHERE email=? AND active=TRUE", (payload.email.strip().lower(),)).fetchone()
             if not row or not _verify_password(payload.password, row["password_hash"]):
                 _record_failure(key)
                 raise HTTPException(401, "Invalid email or password")

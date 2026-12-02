@@ -4,6 +4,7 @@ import sqlite3
 from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException
+from backend.database import columns as database_columns, is_postgres
 
 
 def now_utc():
@@ -11,6 +12,8 @@ def now_utc():
 
 
 def initialize(conn):
+    if is_postgres(conn):
+        return
     conn.execute('''CREATE TABLE IF NOT EXISTS recycled_records (
         id INTEGER PRIMARY KEY AUTOINCREMENT, dataset_id TEXT NOT NULL,
         record_id INTEGER NOT NULL, record_json TEXT NOT NULL,
@@ -56,8 +59,8 @@ def restore(conn, recycle_id, dataset_id):
         raise HTTPException(404,'Deleted record not found or its 30-day retention period has expired')
     record=json.loads(row['record_json'])
     record['dataset_id']=dataset_id
-    columns={r[1] for r in conn.execute('PRAGMA table_info(records)')}
-    values={k:v for k,v in record.items() if k in columns}
+    record_columns=database_columns(conn, 'records')
+    values={k:v for k,v in record.items() if k in record_columns}
     names=','.join('"'+k+'"' for k in values)
     try:
         conn.execute(f'INSERT INTO records ({names}) VALUES ({",".join("?" for _ in values)})',list(values.values()))

@@ -5,6 +5,7 @@ from datetime import date, datetime, timedelta, timezone
 
 from fastapi import HTTPException
 from pydantic import BaseModel, Field, model_validator
+from backend.database import is_postgres
 
 REGIONS = ["Free State", "Northern Cape", "North West", "GP North", "GP South"]
 SECTORS = ["Personal Banking", "Agri Business", "Public Sector", "CC Programme", "UIHD", "CIB"]
@@ -53,6 +54,8 @@ class Plan(BaseModel):
 
 
 def schema(conn):
+    if is_postgres(conn):
+        return
     conn.executescript("""
         CREATE TABLE IF NOT EXISTS performance_plans (
           dataset_id TEXT PRIMARY KEY, plan_json TEXT NOT NULL, updated_at TEXT NOT NULL);
