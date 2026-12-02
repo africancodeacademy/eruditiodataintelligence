@@ -136,9 +136,10 @@ def production_config_errors() -> list[str]:
         errors.append("ADMIN_EMAIL is required")
     if len(os.getenv("ADMIN_PASSWORD", "")) < 14:
         errors.append("ADMIN_PASSWORD must contain at least 14 characters")
-    if not os.getenv("ALLOWED_ORIGINS"):
+    vercel_origin = f"https://{os.getenv('VERCEL_URL', '').strip().strip('/')}" if os.getenv("VERCEL_URL", "").strip() else ""
+    if not os.getenv("ALLOWED_ORIGINS") and not vercel_origin:
         errors.append("ALLOWED_ORIGINS is required")
-    if not os.getenv("ALLOWED_HOSTS"):
+    if not os.getenv("ALLOWED_HOSTS") and not os.getenv("VERCEL_URL"):
         errors.append("ALLOWED_HOSTS is required")
     return errors
 
@@ -182,6 +183,9 @@ def register(app, db: Callable[[], sqlite3.Connection], frontend_dir) -> None:
         if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
             origin = request.headers.get("origin")
             configured = {item.strip().rstrip("/") for item in os.getenv("ALLOWED_ORIGINS", "http://127.0.0.1:8000,http://localhost:8000").split(",") if item.strip()}
+            vercel_url = os.getenv("VERCEL_URL", "").strip().strip("/").split("/", 1)[0]
+            if vercel_url:
+                configured.add(f"https://{vercel_url}")
             if origin and origin.rstrip("/") not in configured:
                 return JSONResponse({"detail": "Untrusted request origin"}, status_code=403)
         if auth_enabled and not user and not public and not is_asset:

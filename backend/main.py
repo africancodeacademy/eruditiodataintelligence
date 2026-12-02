@@ -93,6 +93,9 @@ app = FastAPI(
     redoc_url=None,
 )
 allowed_hosts = [host.strip() for host in os.getenv("ALLOWED_HOSTS", "127.0.0.1,localhost,testserver").split(",") if host.strip()]
+vercel_host = os.getenv("VERCEL_URL", "").strip().strip("/").split("/", 1)[0]
+if vercel_host and vercel_host not in allowed_hosts:
+    allowed_hosts.append(vercel_host)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts)
 @app.middleware("http")
 async def security_headers(request, call_next):
@@ -113,6 +116,9 @@ async def security_headers(request, call_next):
     return response
 
 allowed_origins = [origin.strip() for origin in os.getenv("ALLOWED_ORIGINS", "http://127.0.0.1:8000,http://localhost:8000").split(",") if origin.strip()]
+vercel_origin = f"https://{vercel_host}" if vercel_host else ""
+if vercel_origin and vercel_origin not in allowed_origins:
+    allowed_origins.append(vercel_origin)
 app.add_middleware(CORSMiddleware, allow_origins=allowed_origins, allow_credentials=True, allow_methods=["GET", "POST", "PUT", "DELETE"], allow_headers=["Content-Type"])
 
 FIELD_MAP = {
