@@ -268,8 +268,8 @@ def migrate_datasets():
 
 init_db()
 with db() as _schema_db:
-RECORD_COLUMNS = database_columns(_schema_db, "records")
-IMPORT_FIELDS = sorted(RECORD_COLUMNS - {"id", "dataset_id", "import_id", "validation_status", "validation_errors", "raw_json"})
+    RECORD_COLUMNS = database_columns(_schema_db, "records")
+    IMPORT_FIELDS = sorted(RECORD_COLUMNS - {"id", "dataset_id", "import_id", "validation_status", "validation_errors", "raw_json"})
 
 def require_dataset(dataset_id: str):
     with db() as conn:
