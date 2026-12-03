@@ -126,7 +126,8 @@ def resumable_upload_endpoint() -> str:
     netloc = hostname
     if parsed.port:
         netloc = f"{hostname}:{parsed.port}"
-    return urlunsplit((parsed.scheme, netloc, "/storage/v1/upload/resumable", "", ""))
+    # x-signature tokens use the signed route; the ordinary route requires a user JWT.
+    return urlunsplit((parsed.scheme, netloc, "/storage/v1/upload/resumable/sign", "", ""))
 
 
 def browser_upload_origin() -> str:

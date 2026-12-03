@@ -10,6 +10,20 @@ from backend import object_storage
 class SignedUploadTests(unittest.TestCase):
     TOKEN = "eyJhbGciOiJub25lIn0.eyJzdWIiOiJ1cGxvYWQifQ.signature"
 
+    def test_resumable_endpoint_uses_signed_route(self):
+        for project_url, expected_origin in (
+            ("https://project.supabase.co", "https://project.storage.supabase.co"),
+            ("https://project.storage.supabase.co", "https://project.storage.supabase.co"),
+            ("http://127.0.0.1:54321", "http://127.0.0.1:54321"),
+            ("https://storage.example.com", "https://storage.example.com"),
+        ):
+            with self.subTest(project_url=project_url), patch.object(object_storage, "SUPABASE_URL", project_url):
+                self.assertEqual(
+                    object_storage.resumable_upload_endpoint(),
+                    expected_origin + "/storage/v1/upload/resumable/sign",
+                )
+                self.assertEqual(object_storage.browser_upload_origin(), expected_origin)
+
     def test_secret_api_key_is_not_sent_as_bearer_jwt(self):
         key = "sb_secret_test-key"
         with patch.object(object_storage, "SERVICE_ROLE_KEY", key):

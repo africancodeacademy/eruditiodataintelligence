@@ -8,7 +8,7 @@ const source = fs.readFileSync(path.join(__dirname, '../frontend/datasets.js'), 
 const uploader = source.slice(source.indexOf('  const tusUpload ='), source.indexOf('  const resolveImportDataset ='));
 async function run(resume) {
   const config = {id: 'job', bucket: 'private-imports', storage_path: 'imports/test.xlsx',
-    token: 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1cGxvYWQifQ.signature', sha256: 'checksum', upload_endpoint: 'https://storage.example/upload/resumable'};
+    token: 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1cGxvYWQifQ.signature', sha256: 'checksum', upload_endpoint: 'https://storage.example/storage/v1/upload/resumable/sign'};
   const input = new Blob([new Uint8Array(7 * 1024 * 1024)]);
   const sessionUrl = `${config.upload_endpoint}/session`;
   const stored = new Map(resume ? [['eruditio-import-upload:job', JSON.stringify({url: sessionUrl, sha256: config.sha256, size: input.size})]] : []);
@@ -20,6 +20,8 @@ async function run(resume) {
       assert.equal(options.headers['x-signature'], config.token);
       assert.equal(options.credentials, 'omit');
       if (options.method === 'POST') {
+        assert.equal(url, config.upload_endpoint);
+        assert.ok(new URL(url).pathname.endsWith('/upload/resumable/sign'));
         posts++;
         return {ok: true, headers: new Headers({Location: sessionUrl})};
       }
