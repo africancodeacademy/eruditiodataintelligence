@@ -249,6 +249,7 @@
   const progressClose = progressDialog.querySelector('.import-progress-close');
   const progressRetry = progressDialog.querySelector('.import-progress-retry');
   let progressVersion = 0;
+  let progressTimer;
   const setProgress = (message, detail = '', percent = null) => {
     progressStatus.textContent = message;
     progressDetail.textContent = detail;
@@ -257,6 +258,8 @@
   };
   progressClose.addEventListener('click', () => progressDialog.close());
   const monitorImport = async (id, datasetId, version) => {
+    if (version !== progressVersion) return;
+    clearTimeout(progressTimer);
     try {
       const result = await window.datasetRequest(`/api/imports/${encodeURIComponent(id)}`, undefined, datasetId);
       if (version !== progressVersion) return;
@@ -278,6 +281,7 @@
       if (!progress) {
         setProgress('Progress unavailable', 'The durable worker has not reported progress yet. Check again shortly.');
         progressRetry.hidden = false;
+        progressTimer = setTimeout(() => monitorImport(id, datasetId, version), 3000);
         return;
       }
       if (progress.phase === 'checking' && progress.total_rows > 0) {
@@ -290,12 +294,13 @@
       } else {
         setProgress(progress.phase === 'uploading' ? 'Uploading workbook' : 'Reading workbook', 'Preparing the import.');
       }
-      setTimeout(() => monitorImport(id, datasetId, version), 750);
+      progressTimer = setTimeout(() => monitorImport(id, datasetId, version), 750);
     } catch (error) {
       if (version !== progressVersion) return;
       console.error('Could not check import progress', error);
       setProgress('Could not check import progress', `${error.message}. The import may still be running.`);
       progressRetry.hidden = false;
+      progressTimer = setTimeout(() => monitorImport(id, datasetId, version), 3000);
     }
   };
   let file = null, preview = null, busy = false, previewVersion = 0, uploadJob = null;
