@@ -19,6 +19,12 @@ def auth_client(tmp_path, monkeypatch):
         return conn
 
     with db() as conn:
+        conn.execute("CREATE TABLE datasets (id TEXT PRIMARY KEY, name TEXT NOT NULL)")
+        conn.execute("INSERT INTO datasets(id,name) VALUES ('default','Default dataset')")
+        conn.execute(
+            "CREATE TABLE records (id INTEGER PRIMARY KEY, created_by_user_id INTEGER, "
+            "capture_status TEXT, captured_at TEXT, submitted_at TEXT, session_date TEXT)"
+        )
         auth.initialize(conn)
     app = FastAPI()
     auth.register(app, db, tmp_path)
@@ -48,6 +54,32 @@ def test_setup_requires_long_password(tmp_path, monkeypatch):
     client = auth_client(tmp_path, monkeypatch)
     response = client.post("/auth/setup", json={"display_name": "Test Admin", "email": "admin@example.com", "password": "shortpass"})
     assert response.status_code == 422
+
+
+def test_capture_dashboard_returns_data_capturers(tmp_path, monkeypatch):
+    client = auth_client(tmp_path, monkeypatch)
+    created = client.post(
+        "/auth/setup",
+        json={"display_name": "Test Admin", "email": "admin@example.com", "password": "a-secure-test-password"},
+    )
+    assert created.status_code == 201
+    signed_in = client.post("/auth/login", json={"email": "admin@example.com", "password": "a-secure-test-password"})
+    assert signed_in.status_code == 200
+    user = client.post(
+        "/auth/users",
+        json={
+            "display_name": "Test Capturer",
+            "email": "capturer@example.com",
+            "password": "another-secure-test-password",
+            "assigned_dataset_ids": ["default"],
+        },
+    )
+    assert user.status_code == 201
+
+    dashboard = client.get("/auth/capture-dashboard")
+    assert dashboard.status_code == 200
+    assert dashboard.json()[0]["display_name"] == "Test Capturer"
+    assert dashboard.json()[0]["dataset_name"] == "Default dataset"
 
 
 def test_login_rate_limit_ignores_spoofed_forwarded_for(tmp_path, monkeypatch):

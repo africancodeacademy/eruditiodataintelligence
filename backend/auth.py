@@ -358,7 +358,7 @@ def register(app, db: Callable[[], sqlite3.Connection], frontend_dir) -> None:
                 "MAX(COALESCE(r.captured_at,r.submitted_at,r.session_date)) last_capture_at "
                 "FROM users u LEFT JOIN datasets d ON d.id=u.assigned_dataset_id "
                 "LEFT JOIN records r ON r.created_by_user_id=u.id "
-                "WHERE u.role='data_capturer' GROUP BY u.id ORDER BY u.display_name,u.email"
+                "WHERE u.role='data_capturer' GROUP BY u.id,d.name ORDER BY u.display_name,u.email"
             ).fetchall()]
             for item in rows:
                 item["assigned_dataset_ids"] = [row[0] for row in conn.execute(
