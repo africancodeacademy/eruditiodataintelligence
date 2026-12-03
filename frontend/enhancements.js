@@ -71,9 +71,12 @@
     }
   });
   q('#cancelImportBtn')?.addEventListener('click',async()=>{
+    if(!await confirmActionInPage('Cancel the latest active import in this dataset? No learner records will be deleted.','Cancel import'))return;
     try{
       const result=await api2('/api/imports/cancel-latest',{method:'POST'});
-      open(result.status==='idle'?'No active import':'Cancellation requested',result.status==='idle'?'<p>No imports are processing in the selected dataset.</p>':'<p>The latest active import in this dataset has been asked to stop.</p>','PIPELINE');
+      const title=result.status==='idle'?'No active import':result.status==='cancelling'?'Cancellation requested':'Import cancelled';
+      const body=result.status==='idle'?'<p>No active imports were found in the selected dataset.</p>':result.cleanup_error?`<p>Import cancelled, but temporary-file cleanup needs attention: ${esc(result.cleanup_error)}</p>`:result.status==='cancelling'?'<p>The active import will stop at its next safe checkpoint. Learner records will not be deleted.</p>':'<p>The latest active import was cancelled. Learner records were not deleted.</p>';
+      open(title,body,'PIPELINE');
       await load();
     }catch(error){console.error('Could not cancel import',error);open('Cancellation failed','<p>Could not cancel this import. Please try again.</p>','PIPELINE')}
   });

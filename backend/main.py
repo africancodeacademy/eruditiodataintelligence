@@ -1436,19 +1436,59 @@ def delete_duplicate_errors(dataset_id: str = "default"):
 @app.post("/api/imports/{import_id}/cancel")
 def cancel_import(import_id: str, dataset_id: str = "default"):
     require_import(import_id, dataset_id)
-    with db() as conn:
-        row = conn.execute("SELECT status FROM imports WHERE id=?", (import_id,)).fetchone()
-        if not row: raise HTTPException(404, "Import not found")
-        if row["status"] != "processing": return {"id": import_id, "status": row["status"]}
-    flag = CANCEL_FLAGS.get(import_id)
-    if flag: flag.set()
-    return {"id": import_id, "status": "cancelling"}
+    storage_path = None
+    with DB_LOCK, db() as conn:
+        query = "SELECT status,worker_lock_until,storage_path FROM imports WHERE id=? AND dataset_id=?"
+        if is_postgres(conn):
+            query += " FOR UPDATE"
+        row = conn.execute(query, (import_id, dataset_id)).fetchone()
+        if not row:
+            raise HTTPException(404, "Import not found")
+        status = row["status"]
+        if status not in {"uploading", "queued", "processing"}:
+            return {"id": import_id, "status": status}
+
+        flag = CANCEL_FLAGS.get(import_id)
+        if status == "processing" and flag:
+            flag.set()
+            return {"id": import_id, "status": "cancelling"}
+        if status == "processing" and row["worker_lock_until"]:
+            try:
+                lease_until = datetime.fromisoformat(row["worker_lock_until"])
+            except ValueError as exc:
+                raise HTTPException(409, "The import worker lease is invalid; the job was not cancelled") from exc
+            if lease_until.tzinfo is None:
+                lease_until = lease_until.replace(tzinfo=timezone.utc)
+            if lease_until > datetime.now(timezone.utc):
+                raise HTTPException(409, "This import is still running on a worker and cannot be cancelled yet")
+            raise HTTPException(409, "The worker lease expired; the import may be restarting. Refresh its status before cancelling")
+
+        result = conn.execute(
+            "UPDATE imports SET status='cancelled',completed_at=?,progress_phase='cancelled',"
+            "worker_lock_until=NULL WHERE id=? AND dataset_id=? AND status=?",
+            (datetime.now(timezone.utc).isoformat(), import_id, dataset_id, status),
+        )
+        if result.rowcount != 1:
+            raise HTTPException(409, "Import state changed; refresh and try again")
+        storage_path = row["storage_path"]
+
+    if object_storage.ENABLED and storage_path:
+        mark_import_source_deleted(import_id, storage_path)
+        with db() as conn:
+            row = conn.execute("SELECT cleanup_error FROM imports WHERE id=?", (import_id,)).fetchone()
+        if row and row["cleanup_error"]:
+            return {"id": import_id, "status": "cancelled", "cleanup_error": row["cleanup_error"]}
+    return {"id": import_id, "status": "cancelled"}
 
 @app.post("/api/imports/cancel-latest")
 def cancel_latest_import(dataset_id: str = "default"):
     require_dataset(dataset_id)
     with db() as conn:
-        row = conn.execute("SELECT id FROM imports WHERE dataset_id=? AND status='processing' ORDER BY created_at DESC LIMIT 1", (dataset_id,)).fetchone()
+        row = conn.execute(
+            "SELECT id FROM imports WHERE dataset_id=? AND status IN ('uploading','queued','processing') "
+            "ORDER BY created_at DESC LIMIT 1",
+            (dataset_id,),
+        ).fetchone()
     if not row: return {"status": "idle"}
     return cancel_import(row["id"], dataset_id)
 

@@ -147,6 +147,49 @@ class DatasetTests(unittest.TestCase):
         self.assertEqual(error.exception.status_code, 403)
         self.assertEqual(len(main.imports("default")), 1)
 
+    def test_cancel_pending_and_orphaned_imports_preserves_records(self):
+        self.upload("default")
+        with main.db() as conn:
+            conn.executemany(
+                "INSERT INTO imports(id,filename,file_hash,status,created_at,dataset_id,progress_phase) "
+                "VALUES (?,?,?,?,?,?,?)",
+                [
+                    ("uploading-job", "uploading.xlsx", "uploading-hash", "uploading",
+                     "2026-01-02T00:00:00+00:00", "default", "uploading"),
+                    ("queued-job", "queued.xlsx", "queued-hash", "queued",
+                     "2026-01-03T00:00:00+00:00", "default", "queued"),
+                    ("orphaned-job", "orphaned.xlsx", "orphaned-hash", "processing",
+                     "2026-01-04T00:00:00+00:00", "default", "reading"),
+                ],
+            )
+
+        with patch.object(main.object_storage, "ENABLED", False):
+            for import_id in ("uploading-job", "queued-job", "orphaned-job"):
+                result = main.cancel_import(import_id, "default")
+                self.assertEqual(result["status"], "cancelled")
+
+        self.assertEqual(len(self.rows("default")), 1)
+        self.assertTrue(all(main.import_detail(import_id)["status"] == "cancelled"
+                            for import_id in ("uploading-job", "queued-job", "orphaned-job")))
+
+    def test_cancel_does_not_interrupt_a_leased_or_restarting_worker(self):
+        with main.db() as conn:
+            conn.executemany(
+                "INSERT INTO imports(id,filename,file_hash,status,created_at,dataset_id,worker_lock_until) "
+                "VALUES (?,?,?,?,?,?,?)",
+                [
+                    ("leased-job", "leased.xlsx", "leased-hash", "processing",
+                     "2026-01-02T00:00:00+00:00", "default", "2999-01-01T00:00:00+00:00"),
+                    ("expired-job", "expired.xlsx", "expired-hash", "processing",
+                     "2026-01-03T00:00:00+00:00", "default", "2000-01-01T00:00:00+00:00"),
+                ],
+            )
+        for import_id in ("leased-job", "expired-job"):
+            with self.assertRaises(HTTPException) as error:
+                main.cancel_import(import_id, "default")
+            self.assertEqual(error.exception.status_code, 409)
+            self.assertEqual(main.import_detail(import_id)["status"], "processing")
+
     def test_no_cross_dataset_reads_writes_or_import_actions(self):
         response = self.upload("default")
         row_id = self.rows("default")[0]["id"]
