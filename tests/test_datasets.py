@@ -1,5 +1,6 @@
 import asyncio
 import csv
+import hashlib
 import io
 import json
 import sqlite3
@@ -209,6 +210,79 @@ class DatasetTests(unittest.TestCase):
         self.assertEqual(detail["status"], "completed")
         self.assertEqual(detail["total_rows"], 30)
         self.assertIsNone(detail["progress"])
+
+    def test_direct_supabase_upload_queues_durable_job_and_deletes_source(self):
+        data, mapping = self.workbook()
+        request = main.ImportUploadRequest(
+            filename="direct.xlsx",
+            file_size=len(data),
+            sha256=hashlib.sha256(data).hexdigest(),
+        )
+        with (
+            patch.object(main.object_storage, "ENABLED", True),
+            patch.object(main.object_storage, "create_signed_upload_url", return_value="signed-token"),
+            patch.object(main.object_storage, "resumable_upload_endpoint", return_value="https://project.storage.supabase.co/storage/v1/upload/resumable"),
+        ):
+            upload = main.create_import_upload(request, self.other)
+        self.assertTrue(upload["direct_upload"])
+        self.assertEqual(upload["status"], "uploading")
+
+        with patch.object(main.object_storage, "download", return_value=data):
+            preview = asyncio.run(main.preview_stored_import(upload["id"], self.other))
+        self.assertIn("learner_name", preview["columns"])
+        queued = main.start_stored_import(
+            upload["id"], main.ImportStartRequest(mapping=mapping), self.other
+        )
+        self.assertEqual(queued["status"], "queued")
+
+        with main.IMPORT_PROGRESS_LOCK:
+            main.IMPORT_PROGRESS.pop(upload["id"], None)
+        self.assertEqual(main.import_detail(upload["id"], self.other)["progress"]["phase"], "queued")
+
+        first_claim = main.claim_next_import()
+        self.assertEqual(first_claim["worker_attempts"], 1)
+        with main.db() as conn:
+            conn.execute(
+                "UPDATE imports SET worker_lock_until=? WHERE id=?",
+                ("2000-01-01T00:00:00+00:00", upload["id"]),
+            )
+        second_claim = main.claim_next_import()
+        self.assertEqual(second_claim["worker_attempts"], 2)
+
+        with (
+            patch.object(main.object_storage, "download", return_value=data),
+            patch.object(main.object_storage, "delete"),
+        ):
+            main.run_import_job(second_claim)
+        detail = main.import_detail(upload["id"], self.other)
+        self.assertEqual(detail["status"], "completed")
+        self.assertIsNotNone(detail["source_deleted_at"])
+        self.assertEqual(len(self.rows(self.other)), 1)
+
+    def test_upload_size_limit_is_enforced_at_15_mib(self):
+        payload = main.ImportUploadRequest(
+            filename="too-large.xlsx",
+            file_size=main.MAX_IMPORT_SIZE + 1,
+            sha256="a" * 64,
+        )
+        with self.assertRaises(HTTPException) as error:
+            main.create_import_upload(payload, self.other)
+        self.assertEqual(error.exception.status_code, 413)
+
+    def test_failed_replacement_preserves_previous_import_data(self):
+        self.upload(self.other, filename="replacement.xlsx")
+        data, _ = self.workbook()
+        tasks = BackgroundTasks()
+        response = asyncio.run(main.upload(
+            tasks,
+            UploadFile(filename="replacement.xlsx", file=io.BytesIO(data)),
+            self.other,
+            "{}",
+        ))
+        with patch.object(main, "clean_record", side_effect=ValueError("replacement failed")):
+            asyncio.run(tasks())
+        self.assertEqual(len(self.rows(self.other)), 1)
+        self.assertEqual(main.import_detail(response["id"], self.other)["status"], "failed")
 
     def test_failed_import_reports_failure_and_clears_live_progress(self):
         data, _ = self.workbook()

@@ -231,7 +231,7 @@
     document.getElementById('importModal').classList.add('hidden');
     createDatasetFlow();
   };
-  importCard.insertAdjacentHTML('beforeend', '<form id="datasetImportForm" novalidate><label class="import-dataset-choice">Import into dataset<select id="importDataset" aria-label="Import destination"></select></label><label id="newDatasetLabel" hidden>New dataset name<input id="newDatasetName" maxlength="120" placeholder="e.g. Financial Education 2026"></label><p>Choose an Excel workbook, then review how its columns map to the learner dashboard.</p><div id="columnMapping"></div><p id="datasetImportError" role="alert"></p><button id="submitDatasetImport" class="primary-btn" type="submit" disabled>Import workbook</button></form>');
+  importCard.insertAdjacentHTML('beforeend', '<form id="datasetImportForm" novalidate><label class="import-dataset-choice">Import into dataset<select id="importDataset" aria-label="Import destination"></select></label><label id="newDatasetLabel" hidden>New dataset name<input id="newDatasetName" maxlength="120" placeholder="e.g. Financial Education 2026"></label><p>Choose an Excel workbook, review its column mapping, and import it. The temporary source file is deleted after processing.</p><div id="columnMapping"></div><p id="datasetImportError" role="alert"></p><button id="submitDatasetImport" class="primary-btn" type="submit" disabled>Import workbook</button></form>');
   const importDatasetChoice = document.querySelector('.import-dataset-choice');
   deleteDatasetButton.className = 'icon-btn danger';
   deleteDatasetButton.setAttribute('aria-label','Delete selected dataset');
@@ -273,10 +273,10 @@
         if (window.selectedDataset() === datasetId) await window.load();
         return;
       }
-      if (result.status !== 'processing') throw new Error(`Unknown import status: ${result.status}`);
+      if (!['queued', 'processing'].includes(result.status)) throw new Error(`Unknown import status: ${result.status}`);
       const progress = result.progress;
       if (!progress) {
-        setProgress('Progress unavailable', 'The server is not tracking this import. Check the import status or restart the import.');
+        setProgress('Progress unavailable', 'The durable worker has not reported progress yet. Check again shortly.');
         progressRetry.hidden = false;
         return;
       }
@@ -285,8 +285,10 @@
         setProgress(`Checking rows: ${percent}%`, `${progress.processed_rows.toLocaleString()} of ${progress.total_rows.toLocaleString()} rows checked.`, percent);
       } else if (progress.phase === 'saving') {
         setProgress('Saving records', 'Rows have been checked. The import is not complete until saving finishes.');
+      } else if (result.status === 'queued' || progress.phase === 'queued') {
+        setProgress('Queued for processing', 'The import worker will start this workbook shortly.');
       } else {
-        setProgress(progress.phase === 'checking' ? 'Checking rows' : 'Reading workbook', 'Preparing the import.');
+        setProgress(progress.phase === 'uploading' ? 'Uploading workbook' : 'Reading workbook', 'Preparing the import.');
       }
       setTimeout(() => monitorImport(id, datasetId, version), 750);
     } catch (error) {
@@ -296,10 +298,135 @@
       progressRetry.hidden = false;
     }
   };
-  let file = null, preview = null, busy = false, previewVersion = 0;
+  let file = null, preview = null, busy = false, previewVersion = 0, uploadJob = null;
   const destination = document.getElementById('importDataset');
   const errorBox = document.getElementById('datasetImportError');
   const submit = document.getElementById('submitDatasetImport');
+  const maxImportSize = 15 * 1024 * 1024;
+  const digestFile = async input => {
+    if (!crypto.subtle) throw new Error('Secure workbook uploads require HTTPS in the browser.');
+    const digest = await crypto.subtle.digest('SHA-256', await input.arrayBuffer());
+    return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, '0')).join('');
+  };
+  const tusUpload = async (input, config, onProgress) => {
+    const key = `eruditio-import-upload:${config.id}`;
+    const metadata = {
+      bucketName: config.bucket,
+      objectName: config.storage_path,
+      contentType: input.type || 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      cacheControl: '3600'
+    };
+    const encodeMetadata = value => {
+      const bytes = new TextEncoder().encode(value);
+      let binary = '';
+      for (const byte of bytes) binary += String.fromCharCode(byte);
+      return btoa(binary);
+    };
+    const uploadHeaders = Object.entries(metadata).map(([name, value]) => `${name} ${encodeMetadata(value)}`).join(',');
+    const headOffset = async url => {
+      const response = await fetch(url, {method: 'HEAD', headers: {'Tus-Resumable': '1.0.0', 'x-signature': config.token}, credentials: 'omit'});
+      if (!response.ok) throw new Error(`Supabase upload session could not be resumed (${response.status}).`);
+      const offset = Number(response.headers.get('Upload-Offset'));
+      if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('Supabase returned an invalid upload offset.');
+      return offset;
+    };
+    const createSession = async () => {
+      const response = await fetch(config.upload_endpoint, {
+        method: 'POST',
+        headers: {
+          'Tus-Resumable': '1.0.0',
+          'Upload-Length': String(input.size),
+          'Upload-Metadata': uploadHeaders,
+          'x-signature': config.token
+        },
+        credentials: 'omit'
+      });
+      if (!response.ok) throw new Error(`Supabase could not start the upload (${response.status}).`);
+      const location = response.headers.get('Location');
+      if (!location) throw new Error('Supabase did not return a resumable upload URL.');
+      const url = new URL(location, config.upload_endpoint).href;
+      localStorage.setItem(key, JSON.stringify({url, sha256: config.sha256, size: input.size}));
+      return url;
+    };
+    const patchChunk = (url, offset, end) => new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('PATCH', url);
+      xhr.setRequestHeader('Tus-Resumable', '1.0.0');
+      xhr.setRequestHeader('x-signature', config.token);
+      xhr.setRequestHeader('Upload-Offset', String(offset));
+      xhr.setRequestHeader('Content-Type', 'application/offset+octet-stream');
+      xhr.upload.onprogress = event => {
+        if (event.lengthComputable) onProgress(offset + event.loaded, input.size);
+      };
+      xhr.onload = () => {
+        if (xhr.status !== 204) {
+          reject(new Error(`Supabase rejected an upload chunk (${xhr.status}).`));
+          return;
+        }
+        const nextOffset = Number(xhr.getResponseHeader('Upload-Offset'));
+        if (!Number.isSafeInteger(nextOffset) || nextOffset <= offset) {
+          reject(new Error('Supabase returned an invalid chunk offset.'));
+          return;
+        }
+        resolve(nextOffset);
+      };
+      xhr.onerror = () => reject(new Error('Network error while uploading to Supabase.'));
+      xhr.onabort = () => reject(new Error('Supabase upload was interrupted.'));
+      xhr.send(input.slice(offset, end));
+    });
+
+    let url = null;
+    const saved = localStorage.getItem(key);
+    if (saved) {
+      try {
+        const state = JSON.parse(saved);
+        if (state.sha256 === config.sha256 && state.size === input.size) {
+          url = state.url;
+          await headOffset(url);
+        }
+      } catch {
+        localStorage.removeItem(key);
+        url = null;
+      }
+    }
+    if (!url) url = await createSession();
+    let offset = await headOffset(url);
+    const chunkSize = 6 * 1024 * 1024;
+    while (offset < input.size) {
+      let attempt = 0;
+      while (true) {
+        const end = Math.min(offset + chunkSize, input.size);
+        try {
+          offset = await patchChunk(url, offset, end);
+          onProgress(offset, input.size);
+          break;
+        } catch (error) {
+          attempt++;
+          if (attempt > 4) throw error;
+          await new Promise(resolve => setTimeout(resolve, [1000, 2000, 5000, 10000][attempt - 1]));
+          offset = await headOffset(url);
+          onProgress(offset, input.size);
+          if (offset >= input.size) break;
+        }
+      }
+    }
+    return key;
+  };
+  const resolveImportDataset = async () => {
+    if (destination.value !== '__new__') return destination.value;
+    const name = document.getElementById('newDatasetName').value.trim();
+    if (!name) throw new Error('Enter a name for the new dataset before choosing a workbook.');
+    const dataset = await readJSON('/api/datasets', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({name})
+    });
+    datasets.push(dataset);
+    destination.add(new Option(dataset.name, dataset.id));
+    destination.value = dataset.id;
+    document.getElementById('newDatasetLabel').hidden = true;
+    return dataset.id;
+  };
   const validateMappings = (showMissing = false) => {
     const selects = [...document.querySelectorAll('#columnMapping select')];
     const byTarget = new Map();
@@ -330,6 +457,8 @@
     previewVersion++;
     file = null;
     preview = null;
+    uploadJob = null;
+    destination.disabled = false;
     document.getElementById('file').value = '';
     document.getElementById('columnMapping').replaceChildren();
     document.getElementById('newDatasetName').value = '';
@@ -353,11 +482,48 @@
     errorBox.textContent = '';
     document.getElementById('columnMapping').replaceChildren();
     if (!file) return;
-    const body = new FormData();
-    body.append('file', file);
-    errorBox.textContent = 'Reading workbook headers…';
+    uploadJob = null;
+    if (file.size > maxImportSize) {
+      errorBox.textContent = 'Workbook exceeds the 15 MiB upload limit.';
+      return;
+    }
+    errorBox.textContent = 'Checking upload method…';
     try {
-      const result = await readJSON('/api/imports/preview', {method: 'POST', body});
+      const capabilities = await readJSON('/api/imports/capabilities');
+      let result;
+      if (capabilities.direct_upload) {
+        const datasetId = await resolveImportDataset();
+        const sha256 = await digestFile(file);
+        const init = await readJSON(window.datasetUrl('/api/imports/upload-url', datasetId), {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({filename: file.name, file_size: file.size, sha256})
+        });
+        if (init.duplicate) {
+          errorBox.textContent = `This workbook already has an import with status “${init.status}”.`;
+          return;
+        }
+        if (!init.direct_upload) throw new Error('Direct Supabase upload is not enabled.');
+        uploadJob = {id: init.id, datasetId, sha256};
+        destination.disabled = true;
+        document.getElementById('progress').classList.remove('hidden');
+        const tusStateKey = await tusUpload(file, {
+          ...init,
+          sha256
+        }, (sent, total) => {
+          const percent = Math.floor(sent * 100 / total);
+          document.getElementById('progressStatus').textContent = `Uploading directly to Supabase: ${percent}%`;
+          errorBox.textContent = `Uploading directly to Supabase: ${percent}%`;
+        });
+        uploadJob.tusStateKey = tusStateKey;
+        document.getElementById('progressStatus').textContent = 'Reading workbook headers from temporary storage…';
+        result = await window.datasetRequest(`/api/imports/${encodeURIComponent(init.id)}/preview`, {method: 'POST'}, datasetId);
+      } else {
+        const body = new FormData();
+        body.append('file', file);
+        errorBox.textContent = 'Reading workbook headers…';
+        result = await readJSON('/api/imports/preview', {method: 'POST', body});
+      }
       if (version !== previewVersion) return;
       preview = result;
       errorBox.textContent = '';
@@ -411,10 +577,10 @@
     progressDialog.querySelector('.import-progress-file').textContent = file.name;
     progressRetry.hidden = true;
     progressClose.textContent = 'Continue in background';
-    setProgress('Uploading workbook', 'Preparing the import.');
+    setProgress(uploadJob ? 'Starting import' : 'Uploading workbook', uploadJob ? 'The workbook is already in temporary Supabase Storage.' : 'Preparing the import.');
     if (!progressDialog.open) progressDialog.showModal();
     try {
-      let id = destination.value;
+      let id = uploadJob ? uploadJob.datasetId : destination.value;
       if (id === '__new__') {
         const dataset = await readJSON('/api/datasets', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({name})});
         datasets.push(dataset);
@@ -423,10 +589,20 @@
         destination.value = id;
         document.getElementById('newDatasetLabel').hidden = true;
       }
-      const body = new FormData();
-      body.append('file', file);
-      body.append('mapping_json', JSON.stringify(mapping));
-      const result = await readJSON(window.datasetUrl('/api/imports', id), {method: 'POST', body});
+      let result;
+      if (uploadJob) {
+        result = await window.datasetRequest(`/api/imports/${encodeURIComponent(uploadJob.id)}/start`, {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({mapping})
+        }, id);
+        if (uploadJob.tusStateKey) localStorage.removeItem(uploadJob.tusStateKey);
+      } else {
+        const body = new FormData();
+        body.append('file', file);
+        body.append('mapping_json', JSON.stringify(mapping));
+        result = await readJSON(window.datasetUrl('/api/imports', id), {method: 'POST', body});
+      }
       changeDataset(id);
       document.getElementById('importModal').classList.add('hidden');
       progressRetry.onclick = () => monitorImport(result.id, id, version);
@@ -441,6 +617,7 @@
       submit.disabled = !preview;
       document.getElementById('file').disabled = false;
       document.querySelectorAll('#datasetImportForm input, #datasetImportForm select').forEach(control => { control.disabled = false; });
+      destination.disabled = Boolean(uploadJob);
       renderSelector();
     }
   };

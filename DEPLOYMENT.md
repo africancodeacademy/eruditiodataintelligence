@@ -1,6 +1,6 @@
 # Vercel, Supabase and GitHub deployment preparation
 
-This repository is **not yet verified for production use**. The app now has an optional Psycopg Postgres connection selected by `DATABASE_URL`, while SQLite remains the local default. The full route and transaction conversion still needs verification, and imports still use in-process jobs. Vercel functions have temporary local storage, so deploying before the import worker is migrated can lose or split data between function instances.
+This repository is **not yet verified for production use**. The app now has an optional Psycopg Postgres connection selected by `DATABASE_URL`, while SQLite remains the local default. The full route and transaction conversion still needs verification. The new production import flow uses Postgres-backed jobs and a Vercel Cron worker, but it must not be deployed until the required schema migration and environment settings are in place. Vercel functions have temporary local storage, so process-local job state is not reliable across function instances.
 
 The Vercel dashboard has shown the required environment-variable names scoped to Production, but their values and consistency have not been verified. Runtime logs show `DATABASE_URL` failing first on an IPv6 connection and then DNS resolution for a manually constructed host (`db.<project-ref>.supabase.com`). For Vercel, copy the exact Supabase shared transaction pooler connection string, which supports IPv4; do not construct the host yourself. A successful build or deployment does not confirm that the function starts, connects to the intended Supabase project, or has the required schema.
 
@@ -9,8 +9,9 @@ A draft Postgres schema is in [`supabase/migrations/20261202120000_initial_schem
 ## Current storage and deployment blockers
 
 - When `DATABASE_URL` is absent, `backend/main.py` opens `data/eruditio.db` with SQLite and initializes/migrates tables when the module is imported. When it is present, the app expects the Supabase Postgres schema to have been applied and does not run the SQLite schema migrations.
-- Locally, workbook uploads are written to `data/uploads/`. When Supabase Storage is configured, uploads are saved in the private `private-imports` bucket and their object keys are recorded in Postgres. On Vercel, all three `SUPABASE_*` settings are required; there is no local-disk fallback.
-- Import progress, cancellation flags, rate-limit counters and background cleanup currently live in process memory or process-local tasks. They are not shared across serverless instances.
+- Production workbook bytes upload directly from the browser to the private `private-imports` Supabase Storage bucket. Vercel issues a short-lived signed upload token and later downloads the temporary workbook for preview and processing; the browser upload body does not pass through Vercel.
+- New import jobs and row progress are persisted in Postgres. Vercel Cron claims queued jobs using expiring database leases. The original workbook is deleted after processing, with cleanup retries; abandoned uploads expire after 24 hours. Only processed data remains in the database.
+- Cancellation flags and rate-limit counters remain process-local. Do not treat them as durable cross-instance state.
 - Authentication, user accounts, sessions and dataset assignments use the app's own tables. Supabase Auth is not wired into the app.
 - The GitHub repository is connected and contains the app and schema draft. `pyproject.toml` now points Vercel at the FastAPI app in `backend.main`; `.python-version` selects Python 3.12.
 
@@ -19,13 +20,24 @@ Do not treat the existing Production variables or live deployment as evidence th
 ## Work required before production
 
 1. Migrate SQLite schema, migrations and query code to Supabase Postgres. Preserve dataset scoping, uniqueness constraints, recycle-bin retention, user assignments and transactional behavior. For Vercel, use Supabase's shared transaction pooler; keep its connection string server-side.
-2. The app now stores workbook files in a private Supabase Storage bucket when configured, records object keys in Postgres, and caps uploads at 4 MiB to leave room under Vercel's 4.5 MB function request limit for multipart overhead. Larger workbook support needs direct browser-to-Supabase upload using short-lived signed permissions. Verify the bucket migration and upload path against a staging project before production. Add object cleanup/retention and short-lived signed URLs only if users need to retrieve source workbooks.
+2. Verify the direct browser-to-Supabase resumable upload and temporary source deletion against a staging project. The bucket limit is 15 MiB; also confirm the Supabase project's global maximum upload size is at least 15 MiB. Keep the service-role key server-side.
 3. Decide whether Supabase Auth replaces the custom account/session implementation or whether the existing auth remains on Postgres. Enforce authorization on every API route, including dataset membership, and define how the initial administrator is provisioned.
-4. Move long-running imports out of request-local background tasks into a durable worker/queue pattern. Persist job status so progress survives cold starts and concurrent instances.
+4. The durable worker is a Vercel Cron job backed by Postgres. This schedule runs every minute and requires Vercel Pro or Enterprise. Set `CRON_SECRET`; the worker uses database leases to recover interrupted jobs and retries temporary-file cleanup on later runs.
 5. Replace process-local rate limiting and scheduled cleanup with shared/durable equivalents. Confirm scheduled cleanup and recycle-bin expiration behavior.
 6. Review and adapt the draft migration to the final database/auth design. Add and apply versioned Supabase SQL migrations only after the backend adapter and data migration are ready. Keep RLS enabled. If browser clients ever access Supabase directly, add narrowly scoped, tested policies. The current frontend calls this FastAPI backend, so privileged database credentials must never be placed in browser code.
 7. A Vercel FastAPI entrypoint and Python version are configured. Connect the GitHub repo to a Vercel preview project and confirm the frontend assets and API routes are included. The project must still be checked for dependencies on local writable paths before production.
 8. Keep reviewing the staged file list before each push. Local SQLite data, uploads, secrets and generated review artifacts are ignored.
+
+## Temporary import lifecycle
+
+1. The browser computes a SHA-256 digest and sends only filename, file size, and digest to the app.
+2. The app creates an import row and a short-lived Supabase signed upload token. The browser sends the `.xlsx` file directly to Supabase Storage using resumable TUS chunks; Vercel does not receive the browser's upload body.
+3. After upload, Vercel reads the workbook from private Storage to preview headers. When the user confirms the mapping, the app stores a durable queue job.
+4. The per-minute Vercel Cron worker downloads and processes the workbook, commits the resulting rows and job status, then deletes the source file. Failed deletion is retried by later worker runs. An abandoned upload is removed after 24 hours.
+
+Apply `supabase/migrations/20261203120000_temporary_durable_imports.sql` to the intended Supabase project before deploying this version. The migration raises the bucket cap to 15 MiB, adds durable job/progress/cleanup columns, and marks old in-memory `processing` imports as failed so they can be uploaded again. It has not been applied by this code change. Also verify the project's global Storage file-size setting is at least 15 MiB.
+
+Add a random `CRON_SECRET` of at least 16 characters to Vercel Production and redeploy. Vercel sends it as a bearer token when invoking `/api/cron/import-worker`; the endpoint refuses to run when the secret is missing or invalid. Confirm the Vercel project remains on Pro or Enterprise, because Hobby does not support a per-minute schedule.
 
 ## Environment variables
 
@@ -39,6 +51,7 @@ Required for production:
 | `SUPABASE_URL` | Supabase Project URL |
 | `SUPABASE_SERVICE_ROLE_KEY` | Supabase Secret API key; server-side only |
 | `SUPABASE_STORAGE_BUCKET` | `private-imports` |
+| `CRON_SECRET` | Random bearer secret for the Vercel Cron import worker |
 | `APP_ENV` | `production` |
 | `AUTH_ENABLED` | `true` |
 | `ADMIN_EMAIL` | Email for the initial administrator account |

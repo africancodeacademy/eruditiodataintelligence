@@ -8,13 +8,14 @@ import io
 import json
 import os
 import re
+import secrets
 import sqlite3
 import threading
 import uuid
 import unicodedata
 import urllib.error
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pandas as pd
@@ -27,12 +28,14 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from backend import recycle_bin
 from backend import auth
 from backend import object_storage
-from backend.database import columns as database_columns, column_names as database_column_names, connect_postgres
+from backend.database import columns as database_columns, column_names as database_column_names, connect_postgres, is_postgres
 from backend.identity import derive_identity, custom_identifier
 
 ROOT = Path(__file__).resolve().parents[1]
 DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 IS_VERCEL = os.getenv("VERCEL", "").lower() in {"1", "true"}
+MAX_IMPORT_SIZE = 15 * 1024 * 1024
+IMPORT_LOCK_DURATION = timedelta(minutes=20)
 if IS_VERCEL and not DATABASE_URL:
     raise RuntimeError("DATABASE_URL is required on Vercel; local SQLite storage is not durable there.")
 DATA_DIR = Path(os.getenv("APP_DATA_DIR", "/tmp/eruditio-data" if IS_VERCEL else str(ROOT / "data")))
@@ -48,6 +51,13 @@ IMPORT_PROGRESS: dict[str, dict[str, int | str | None]] = {}
 def set_import_progress(import_id: str, phase: str, processed: int = 0, total: int | None = None):
     with IMPORT_PROGRESS_LOCK:
         IMPORT_PROGRESS[import_id] = {"phase": phase, "processed_rows": processed, "total_rows": total}
+    if phase == "checking" and processed and processed % 250 != 0 and processed != total:
+        return
+    with db() as conn:
+        conn.execute(
+            "UPDATE imports SET progress_phase=?,processed_rows=?,total_rows=CASE WHEN ? IS NULL THEN total_rows ELSE ? END WHERE id=?",
+            (phase, processed, total, total, import_id),
+        )
 
 config_errors = auth.production_config_errors()
 storage_error = object_storage.configuration_error()
@@ -107,9 +117,11 @@ async def security_headers(request, call_next):
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
     response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    storage_origin = object_storage.browser_upload_origin() if object_storage.ENABLED else ""
+    connect_sources = "'self'" + (f" {storage_origin}" if storage_origin else "")
     response.headers["Content-Security-Policy"] = (
         "default-src 'self'; frame-src 'self' blob:; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
-        "font-src 'self' https://fonts.gstatic.com; script-src 'self' 'unsafe-inline'; connect-src 'self'"
+        f"font-src 'self' https://fonts.gstatic.com; script-src 'self' 'unsafe-inline'; connect-src {connect_sources}"
     )
     if os.getenv("APP_ENV") == "production":
         response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
@@ -183,6 +195,15 @@ def init_db():
         with db() as c:
             if not c.execute("SELECT to_regclass('public.datasets')").fetchone()[0]:
                 raise RuntimeError("Supabase schema is not installed. Apply the reviewed migration before starting the app.")
+            required_import_columns = {
+                "file_size", "mapping_json", "progress_phase", "processed_rows",
+                "worker_lock_until", "worker_attempts", "source_deleted_at", "cleanup_error",
+            }
+            missing_import_columns = required_import_columns - database_columns(c, "imports")
+            if missing_import_columns:
+                raise RuntimeError(
+                    "Temporary durable-import schema is not installed. Apply the reviewed import migration before starting the app."
+                )
             c.execute(
                 "INSERT INTO datasets(id,name,created_at) VALUES (?,?,?) ON CONFLICT(id) DO NOTHING",
                 ("default", "Financial Education Trainning", datetime.now(timezone.utc).isoformat()),
@@ -195,7 +216,9 @@ def init_db():
         c.executescript("""
         CREATE TABLE IF NOT EXISTS imports (id TEXT PRIMARY KEY, filename TEXT, file_hash TEXT UNIQUE, headers_json TEXT, storage_path TEXT, status TEXT,
           total_rows INTEGER DEFAULT 0, valid_rows INTEGER DEFAULT 0, rejected_rows INTEGER DEFAULT 0,
-          created_at TEXT, completed_at TEXT, error TEXT);
+          created_at TEXT, completed_at TEXT, error TEXT, file_size INTEGER, mapping_json TEXT, progress_phase TEXT,
+          processed_rows INTEGER NOT NULL DEFAULT 0, worker_lock_until TEXT, worker_attempts INTEGER NOT NULL DEFAULT 0,
+          source_deleted_at TEXT, cleanup_error TEXT);
         CREATE TABLE IF NOT EXISTS records (id INTEGER PRIMARY KEY AUTOINCREMENT, import_id TEXT, record_number TEXT,
           supplier_name TEXT, session_date TEXT, register_number TEXT, session_number TEXT, file_code TEXT,
           facilitator_name TEXT, venue TEXT, province TEXT, municipality TEXT, village_town TEXT, urban_rural TEXT,
@@ -215,6 +238,15 @@ def init_db():
             if column not in columns: c.execute(f"ALTER TABLE records ADD COLUMN {column} {kind}")
         if "headers_json" not in {row[1] for row in c.execute("PRAGMA table_info(imports)")}: c.execute("ALTER TABLE imports ADD COLUMN headers_json TEXT")
         if "storage_path" not in {row[1] for row in c.execute("PRAGMA table_info(imports)")}: c.execute("ALTER TABLE imports ADD COLUMN storage_path TEXT")
+        import_columns = {row[1] for row in c.execute("PRAGMA table_info(imports)")}
+        for column, kind in (
+            ("file_size", "INTEGER"), ("mapping_json", "TEXT"), ("progress_phase", "TEXT"),
+            ("processed_rows", "INTEGER NOT NULL DEFAULT 0"), ("worker_lock_until", "TEXT"),
+            ("worker_attempts", "INTEGER NOT NULL DEFAULT 0"), ("source_deleted_at", "TEXT"),
+            ("cleanup_error", "TEXT"),
+        ):
+            if column not in import_columns:
+                c.execute(f"ALTER TABLE imports ADD COLUMN {column} {kind}")
         c.executescript("""
         CREATE INDEX IF NOT EXISTS idx_records_record_number ON records(record_number);
         CREATE INDEX IF NOT EXISTS idx_records_learner_name ON records(learner_name);
@@ -259,7 +291,13 @@ def migrate_datasets():
                 c.execute("UPDATE sqlite_sequence SET seq=MAX(seq,?) WHERE name=?", (sequence[0], table))
             for index in indexes:
                 c.execute(index)
-        c.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_imports_dataset_hash ON imports(dataset_id,file_hash)")
+        import_indexes = {row[1]: row[2] for row in c.execute("PRAGMA index_list(imports)")}
+        if import_indexes.get("idx_imports_dataset_hash") == 1:
+            c.execute("DROP INDEX idx_imports_dataset_hash")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_imports_dataset_hash ON imports(dataset_id,file_hash)")
+        import_columns = {row[1] for row in c.execute("PRAGMA table_info(imports)")}
+        if {"status", "created_at", "worker_lock_until"} <= import_columns:
+            c.execute("CREATE INDEX IF NOT EXISTS idx_imports_worker_queue ON imports(status,created_at,worker_lock_until)")
         c.execute("CREATE INDEX IF NOT EXISTS idx_records_dataset ON records(dataset_id)")
         if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='users'").fetchone():
             c.execute("""INSERT OR IGNORE INTO user_datasets(user_id,dataset_id)
@@ -288,6 +326,14 @@ def require_import(import_id: str, dataset_id: str):
 
 class DatasetCreate(BaseModel):
     name: str = Field(min_length=1, max_length=120)
+
+class ImportUploadRequest(BaseModel):
+    filename: str = Field(min_length=1, max_length=255)
+    file_size: int = Field(gt=0)
+    sha256: str = Field(pattern=r"^[a-fA-F0-9]{64}$")
+
+class ImportStartRequest(BaseModel):
+    mapping: dict[str, str]
 
 def apply_record_identity(values, identity):
     digits = str(identity or '').strip()
@@ -510,7 +556,11 @@ def process_import(import_id: str, payload: bytes, filename: str, dataset_id: st
         set_import_progress(import_id, "checking", 0, total)
         for idx, row in df.iterrows():
             if CANCEL_FLAGS.get(import_id, threading.Event()).is_set():
-                with db() as conn: conn.execute("UPDATE imports SET status='cancelled', completed_at=? WHERE id=?", (datetime.now(timezone.utc).isoformat(), import_id))
+                with db() as conn:
+                    conn.execute(
+                        "UPDATE imports SET status='cancelled',completed_at=?,worker_lock_until=NULL WHERE id=?",
+                        (datetime.now(timezone.utc).isoformat(), import_id),
+                    )
                 return
             original = row.to_dict()
             raw_input_item = {k: (None if pd.isna(v) else v) for k, v in original.items()}
@@ -553,8 +603,19 @@ def process_import(import_id: str, payload: bytes, filename: str, dataset_id: st
         set_import_progress(import_id, "saving", total, total)
         with DB_LOCK, db() as conn:
             if CANCEL_FLAGS.get(import_id, threading.Event()).is_set():
-                conn.execute("UPDATE imports SET status='cancelled', completed_at=? WHERE id=?", (datetime.now(timezone.utc).isoformat(), import_id))
+                conn.execute(
+                    "UPDATE imports SET status='cancelled',completed_at=?,worker_lock_until=NULL WHERE id=?",
+                    (datetime.now(timezone.utc).isoformat(), import_id),
+                )
                 return
+            previous_imports = conn.execute(
+                "SELECT id FROM imports WHERE dataset_id=? AND filename=? AND status='completed' AND id<>?",
+                (dataset_id, filename, import_id),
+            ).fetchall()
+            for previous in previous_imports:
+                conn.execute("DELETE FROM records WHERE import_id=?", (previous["id"],))
+                conn.execute("DELETE FROM errors WHERE import_id=?", (previous["id"],))
+                conn.execute("DELETE FROM imports WHERE id=?", (previous["id"],))
             for item in valid:
                 cols = ["import_id"] + list(item.keys())
                 vals = [import_id] + list(item.values())
@@ -567,13 +628,109 @@ def process_import(import_id: str, payload: bytes, filename: str, dataset_id: st
             conn.executemany("INSERT INTO errors (import_id,row_number,field,message,raw_json) VALUES (:import_id,:row_number,:field,:message,:raw_json)", errors)
             stored_valid = conn.execute("SELECT COUNT(*) FROM records WHERE import_id=? AND COALESCE(validation_status,'validated')='validated'", (import_id,)).fetchone()[0]
             stored_rejected = conn.execute("SELECT COUNT(*) FROM records WHERE import_id=? AND validation_status='rejected'", (import_id,)).fetchone()[0]
-            conn.execute("UPDATE imports SET status='completed', total_rows=?, valid_rows=?, rejected_rows=?, completed_at=? WHERE id=?", (total, stored_valid, total - stored_valid, datetime.now(timezone.utc).isoformat(), import_id))
+            conn.execute(
+                "UPDATE imports SET status='completed',total_rows=?,valid_rows=?,rejected_rows=?,completed_at=?,worker_lock_until=NULL "
+                "WHERE id=?",
+                (total, stored_valid, total - stored_valid, datetime.now(timezone.utc).isoformat(), import_id),
+            )
     except Exception as exc:
-        with db() as conn: conn.execute("UPDATE imports SET status='failed', error=? WHERE id=?", (str(exc), import_id))
+        with db() as conn:
+            conn.execute(
+                "UPDATE imports SET status='failed',error=?,completed_at=?,worker_lock_until=NULL WHERE id=?",
+                (str(exc), datetime.now(timezone.utc).isoformat(), import_id),
+            )
     finally:
         CANCEL_FLAGS.pop(import_id, None)
         with IMPORT_PROGRESS_LOCK:
             IMPORT_PROGRESS.pop(import_id, None)
+
+def claim_next_import() -> dict | None:
+    now = datetime.now(timezone.utc)
+    now_text = now.isoformat()
+    lease_until = (now + IMPORT_LOCK_DURATION).isoformat()
+    query = (
+        "SELECT id FROM imports WHERE status='queued' OR "
+        "(status='processing' AND worker_lock_until IS NOT NULL AND worker_lock_until<=?) "
+        "ORDER BY created_at LIMIT 1"
+    )
+    with DB_LOCK, db() as conn:
+        if is_postgres(conn):
+            query += " FOR UPDATE SKIP LOCKED"
+        row = conn.execute(query, (now_text,)).fetchone()
+        if not row:
+            return None
+        import_id = row["id"]
+        conn.execute(
+            "UPDATE imports SET status='processing',progress_phase='reading',processed_rows=0,"
+            "worker_lock_until=?,worker_attempts=worker_attempts+1 WHERE id=?",
+            (lease_until, import_id),
+        )
+        return dict(conn.execute("SELECT * FROM imports WHERE id=?", (import_id,)).fetchone())
+
+def fail_queued_import(import_id: str, error: Exception) -> None:
+    with db() as conn:
+        conn.execute(
+            "UPDATE imports SET status='failed',error=?,completed_at=?,worker_lock_until=NULL WHERE id=?",
+            (str(error), datetime.now(timezone.utc).isoformat(), import_id),
+        )
+
+def run_import_job(import_row: dict) -> None:
+    import_id = import_row["id"]
+    try:
+        workbook = stored_import_payload(import_row)
+        mapping = json.loads(import_row["mapping_json"])
+        if not isinstance(mapping, dict) or not all(isinstance(key, str) and isinstance(value, str) for key, value in mapping.items()):
+            raise ValueError("Stored column mapping is invalid")
+        process_import(import_id, workbook, import_row["filename"], import_row["dataset_id"], mapping)
+    except Exception as exc:
+        fail_queued_import(import_id, exc)
+    with db() as conn:
+        result = conn.execute("SELECT status,storage_path,source_deleted_at FROM imports WHERE id=?", (import_id,)).fetchone()
+    if result and result["status"] in {"completed", "failed", "cancelled"} and result["storage_path"] and not result["source_deleted_at"]:
+        mark_import_source_deleted(import_id, result["storage_path"])
+
+def cleanup_temporary_workbooks(limit: int = 10) -> int:
+    now = datetime.now(timezone.utc)
+    expiry = (now - timedelta(hours=24)).isoformat()
+    with db() as conn:
+        rows = conn.execute(
+            "SELECT id,status,storage_path FROM imports WHERE storage_path IS NOT NULL AND source_deleted_at IS NULL "
+            "AND ((status IN ('completed','failed','cancelled')) OR (status='uploading' AND created_at<?)) "
+            "ORDER BY created_at LIMIT ?",
+            (expiry, limit),
+        ).fetchall()
+    cleaned = 0
+    for row in rows:
+        if row["status"] == "uploading":
+            with db() as conn:
+                conn.execute(
+                    "UPDATE imports SET status='failed',error='Upload expired before processing',completed_at=? "
+                    "WHERE id=? AND status='uploading'",
+                    (now.isoformat(), row["id"]),
+                )
+        before = None
+        with db() as conn:
+            before = conn.execute("SELECT source_deleted_at FROM imports WHERE id=?", (row["id"],)).fetchone()
+        if before and not before["source_deleted_at"]:
+            mark_import_source_deleted(row["id"], row["storage_path"])
+            with db() as conn:
+                after = conn.execute("SELECT source_deleted_at FROM imports WHERE id=?", (row["id"],)).fetchone()
+            if after and after["source_deleted_at"]:
+                cleaned += 1
+    return cleaned
+
+@app.get("/api/cron/import-worker")
+def import_worker_cron(request: Request):
+    cron_secret = os.getenv("CRON_SECRET", "")
+    if not cron_secret:
+        raise HTTPException(503, "Configure CRON_SECRET before enabling the import worker")
+    if not secrets.compare_digest(request.headers.get("authorization", ""), f"Bearer {cron_secret}"):
+        raise HTTPException(401, "Unauthorized")
+    job = claim_next_import()
+    if job:
+        run_import_job(job)
+    cleaned = cleanup_temporary_workbooks()
+    return {"status": "processed" if job else "idle", "import_id": job["id"] if job else None, "workbooks_deleted": cleaned}
 
 @app.get("/api/health")
 def health(): return {"status": "ok", "database": "supabase-postgres" if DATABASE_URL else "sqlite-local"}
@@ -605,6 +762,19 @@ def download_template():
 @app.post("/api/reset")
 def reset_local_data(dataset_id: str = "default"):
     require_dataset(dataset_id)
+    if object_storage.ENABLED:
+        with db() as conn:
+            storage_paths = [
+                row["storage_path"] for row in conn.execute(
+                    "SELECT storage_path FROM imports WHERE dataset_id=? AND storage_path IS NOT NULL",
+                    (dataset_id,),
+                )
+            ]
+        try:
+            for storage_path in storage_paths:
+                object_storage.delete(storage_path)
+        except RuntimeError as exc:
+            raise HTTPException(502, "Could not remove temporary workbooks; dataset reset was not completed") from exc
     with DB_LOCK, db() as conn:
         for row in conn.execute("SELECT id FROM imports WHERE dataset_id=?", (dataset_id,)):
             if row["id"] in CANCEL_FLAGS:
@@ -631,25 +801,194 @@ def validate_mapping(columns: list[str], mapping: dict[str, str]):
     if missing:
         raise HTTPException(422, "Map the required fields: " + ", ".join(sorted(missing)))
 
+def import_preview(columns: list[str]):
+    return {
+        "columns": columns,
+        "fields": IMPORT_FIELDS,
+        "required": REQUIRED,
+        "suggested": {column: canonical_header(column) for column in columns if canonical_header(column) in IMPORT_FIELDS},
+    }
+
+def safe_import_filename(filename: str) -> str:
+    safe_name = filename.replace("\\", "/").rsplit("/", 1)[-1].strip()
+    if not safe_name or safe_name in {".", ".."} or not safe_name.lower().endswith(".xlsx"):
+        raise HTTPException(400, "Upload an .xlsx workbook")
+    return safe_name
+
+def stored_import_payload(import_row: dict) -> bytes:
+    payload = object_storage.download(import_row["storage_path"])
+    if len(payload) != import_row["file_size"]:
+        raise ValueError("Stored workbook size does not match the uploaded file")
+    if hashlib.sha256(payload).hexdigest() != import_row["file_hash"]:
+        raise ValueError("Stored workbook checksum does not match the uploaded file")
+    return payload
+
+@app.get("/api/imports/capabilities")
+def import_capabilities():
+    return {"direct_upload": object_storage.ENABLED, "max_file_size": MAX_IMPORT_SIZE}
+
+@app.post("/api/imports/upload-url")
+def create_import_upload(payload: ImportUploadRequest, dataset_id: str = "default", request: Request = None):
+    require_dataset(dataset_id)
+    if request is not None:
+        capturer_dataset(request, dataset_id)
+    if payload.file_size > MAX_IMPORT_SIZE:
+        raise HTTPException(413, "Workbook exceeds the 15 MiB upload limit")
+    if not object_storage.ENABLED:
+        return {"direct_upload": False}
+    filename = safe_import_filename(payload.filename)
+    file_hash = payload.sha256.lower()
+    import_id = None
+    storage_path = None
+    with DB_LOCK, db() as conn:
+        existing = conn.execute(
+            "SELECT id,filename,status,rejected_rows,storage_path,file_size FROM imports "
+            "WHERE dataset_id=? AND file_hash=? ORDER BY created_at DESC LIMIT 1",
+            (dataset_id, file_hash),
+        ).fetchone()
+        if existing and existing["status"] in {"queued", "processing"}:
+            return {"id": existing["id"], "status": existing["status"], "duplicate": True}
+        if existing and existing["status"] == "uploading":
+            if existing["file_size"] != payload.file_size or not existing["storage_path"]:
+                raise HTTPException(409, "An earlier upload of this workbook is incomplete; delete it and try again")
+            import_id = existing["id"]
+            storage_path = existing["storage_path"]
+        elif (
+            existing and existing["status"] == "completed"
+            and existing["filename"] != filename and not existing["rejected_rows"]
+        ):
+            return {"id": existing["id"], "status": "completed", "duplicate": True}
+
+        same_name = conn.execute(
+            "SELECT id FROM imports WHERE dataset_id=? AND filename=? "
+            "AND status IN ('uploading','queued','processing') ORDER BY created_at DESC LIMIT 1",
+            (dataset_id, filename),
+        ).fetchone()
+        if same_name and same_name["id"] != import_id:
+            raise HTTPException(409, "An import with this filename is already in progress")
+
+        if import_id is None:
+            import_id = str(uuid.uuid4())
+            storage_path = f"imports/{dataset_id}/{import_id}/{filename}"
+            conn.execute(
+                "INSERT INTO imports(id,filename,file_hash,file_size,status,created_at,dataset_id,storage_path,"
+                "progress_phase,processed_rows,worker_attempts) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    import_id, filename, file_hash, payload.file_size, "uploading",
+                    datetime.now(timezone.utc).isoformat(), dataset_id, storage_path, "uploading", 0, 0,
+                ),
+            )
+    try:
+        token = object_storage.create_signed_upload_url(storage_path)
+        endpoint = object_storage.resumable_upload_endpoint()
+    except RuntimeError as exc:
+        with db() as conn:
+            conn.execute(
+                "UPDATE imports SET status='failed',error=?,completed_at=? WHERE id=?",
+                (str(exc), datetime.now(timezone.utc).isoformat(), import_id),
+            )
+        raise HTTPException(502, "Could not prepare a secure Supabase upload") from exc
+    set_import_progress(import_id, "uploading")
+    return {
+        "id": import_id,
+        "status": "uploading",
+        "direct_upload": True,
+        "upload_endpoint": endpoint,
+        "bucket": object_storage.BUCKET,
+        "token": token,
+        "storage_path": storage_path,
+    }
+
+def mark_import_source_deleted(import_id: str, object_key: str) -> None:
+    try:
+        object_storage.delete(object_key)
+    except RuntimeError as exc:
+        with db() as conn:
+            conn.execute("UPDATE imports SET cleanup_error=? WHERE id=?", (str(exc), import_id))
+        return
+    with db() as conn:
+        conn.execute(
+            "UPDATE imports SET source_deleted_at=?,cleanup_error=NULL WHERE id=?",
+            (datetime.now(timezone.utc).isoformat(), import_id),
+        )
+
+@app.post("/api/imports/{import_id}/preview")
+async def preview_stored_import(import_id: str, dataset_id: str = "default", request: Request = None):
+    require_dataset(dataset_id)
+    if request is not None:
+        capturer_dataset(request, dataset_id)
+    import_row = require_import(import_id, dataset_id)
+    if import_row["status"] != "uploading":
+        raise HTTPException(409, "This workbook is no longer waiting for upload or preview")
+    if not import_row.get("storage_path") or not import_row.get("file_size") or not import_row.get("file_hash"):
+        raise HTTPException(409, "Upload details are incomplete; start a new upload")
+    try:
+        workbook = await asyncio.to_thread(stored_import_payload, import_row)
+        frame = read_workbook(workbook)
+    except (ValueError, HTTPException) as exc:
+        with db() as conn:
+            conn.execute(
+                "UPDATE imports SET status='failed',error=?,completed_at=? WHERE id=?",
+                (str(exc.detail) if isinstance(exc, HTTPException) else str(exc),
+                 datetime.now(timezone.utc).isoformat(), import_id),
+            )
+        mark_import_source_deleted(import_id, import_row["storage_path"])
+        if isinstance(exc, HTTPException):
+            raise
+        raise HTTPException(422, str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(502, "Could not read the temporary workbook from Supabase Storage") from exc
+    columns = [str(column) for column in frame.columns]
+    with db() as conn:
+        conn.execute("UPDATE imports SET headers_json=?,progress_phase='mapping' WHERE id=?", (json.dumps(columns), import_id))
+    return import_preview(columns)
+
+@app.post("/api/imports/{import_id}/start")
+def start_stored_import(import_id: str, payload: ImportStartRequest, dataset_id: str = "default", request: Request = None):
+    require_dataset(dataset_id)
+    if request is not None:
+        capturer_dataset(request, dataset_id)
+    import_row = require_import(import_id, dataset_id)
+    if import_row["status"] != "uploading" or not import_row.get("headers_json"):
+        raise HTTPException(409, "Preview the uploaded workbook before starting the import")
+    try:
+        columns = json.loads(import_row["headers_json"])
+    except (TypeError, json.JSONDecodeError) as exc:
+        raise HTTPException(409, "Workbook preview is unavailable; upload it again") from exc
+    validate_mapping(columns, payload.mapping)
+    with db() as conn:
+        cursor = conn.execute(
+            "UPDATE imports SET status='queued',mapping_json=?,progress_phase='queued',processed_rows=0,total_rows=0,"
+            "worker_lock_until=NULL,error=NULL WHERE id=? AND dataset_id=? AND status='uploading'",
+            (json.dumps(payload.mapping), import_id, dataset_id),
+        )
+        if cursor.rowcount != 1:
+            raise HTTPException(409, "Import state changed; refresh and try again")
+    set_import_progress(import_id, "queued", 0, 0)
+    return {"id": import_id, "status": "queued", "filename": import_row["filename"]}
+
 @app.post("/api/imports/preview")
 async def preview_import(file: UploadFile = File(...)):
+    if IS_VERCEL:
+        raise HTTPException(410, "Production workbook uploads must use the direct Supabase Storage upload flow")
     if not file.filename or not file.filename.lower().endswith(".xlsx"):
         raise HTTPException(400, "Upload an .xlsx workbook")
-    frame = read_workbook(await file.read())
-    columns = [str(column) for column in frame.columns]
-    return {"columns": columns, "fields": IMPORT_FIELDS, "required": REQUIRED,
-            "suggested": {column: canonical_header(column) for column in columns if canonical_header(column) in IMPORT_FIELDS}}
+    data = await file.read()
+    if len(data) > MAX_IMPORT_SIZE:
+        raise HTTPException(413, "Workbook exceeds the 15 MiB upload limit")
+    frame = read_workbook(data)
+    return import_preview([str(column) for column in frame.columns])
 
 @app.post("/api/imports")
 async def upload(background_tasks: BackgroundTasks, file: UploadFile = File(...), dataset_id: str = "default", mapping_json: str = Form("{}")):
+    if IS_VERCEL:
+        raise HTTPException(410, "Production workbook uploads must use the direct Supabase Storage upload flow")
     require_dataset(dataset_id)
     if not file.filename or not file.filename.lower().endswith(".xlsx"):
         raise HTTPException(400, "Upload an Excel workbook (.xlsx)")
     payload = await file.read()
-    # Keep below Vercel's 4.5 MB function request-body limit, including the
-    # multipart/form-data envelope around the workbook bytes.
-    if len(payload) > 4 * 1024 * 1024:
-        raise HTTPException(413, "Workbook exceeds the 4 MiB upload limit")
+    if len(payload) > MAX_IMPORT_SIZE:
+        raise HTTPException(413, "Workbook exceeds the 15 MiB upload limit")
     digest = hashlib.sha256(payload).hexdigest()
     try:
         mapping = json.loads(mapping_json)
@@ -660,42 +999,44 @@ async def upload(background_tasks: BackgroundTasks, file: UploadFile = File(...)
     frame = read_workbook(payload)
     validate_mapping([str(column) for column in frame.columns], mapping)
     with DB_LOCK, db() as conn:
-        previous_imports = conn.execute("SELECT id FROM imports WHERE filename=? AND dataset_id=?", (file.filename, dataset_id)).fetchall()
-        for previous in previous_imports:
-            previous_id = previous["id"]
-            if previous_id in CANCEL_FLAGS: CANCEL_FLAGS[previous_id].set()
-            conn.execute("DELETE FROM records WHERE import_id=?", (previous_id,))
-            conn.execute("DELETE FROM errors WHERE import_id=?", (previous_id,))
-            conn.execute("DELETE FROM imports WHERE id=?", (previous_id,))
-        existing = conn.execute("SELECT id,status FROM imports WHERE file_hash=? AND dataset_id=?", (digest, dataset_id)).fetchone()
-        if existing and existing["status"] == "processing":
+        existing = conn.execute(
+            "SELECT id,status,filename,rejected_rows FROM imports WHERE file_hash=? AND dataset_id=? ORDER BY created_at DESC LIMIT 1",
+            (digest, dataset_id),
+        ).fetchone()
+        if existing and existing["status"] in {"uploading", "queued", "processing"}:
             return {"id": existing["id"], "status": existing["status"], "duplicate": True}
-        if existing and existing["status"] == "completed":
-            previous = conn.execute("SELECT rejected_rows FROM imports WHERE id=?", (existing["id"],)).fetchone()
-            if not previous["rejected_rows"]:
-                return {"id": existing["id"], "status": existing["status"], "duplicate": True}
-            conn.execute("DELETE FROM records WHERE import_id=?", (existing["id"],))
-            conn.execute("DELETE FROM errors WHERE import_id=?", (existing["id"],))
-            conn.execute("DELETE FROM imports WHERE id=?", (existing["id"],))
-        if existing:
-            conn.execute("DELETE FROM errors WHERE import_id=?", (existing["id"],))
-            conn.execute("DELETE FROM imports WHERE id=?", (existing["id"],))
+        if existing and existing["status"] == "completed" and existing["filename"] != file.filename and not existing["rejected_rows"]:
+            return {"id": existing["id"], "status": existing["status"], "duplicate": True}
+        same_name = conn.execute(
+            "SELECT id FROM imports WHERE dataset_id=? AND filename=? AND status IN ('uploading','queued','processing') "
+            "ORDER BY created_at DESC LIMIT 1",
+            (dataset_id, file.filename),
+        ).fetchone()
+        if same_name:
+            raise HTTPException(409, "An import with this filename is already in progress")
         import_id = str(uuid.uuid4())
         CANCEL_FLAGS[import_id] = threading.Event()
-        set_import_progress(import_id, "queued")
         storage_path = f"imports/{dataset_id}/{import_id}/{Path(file.filename).name}"
-        conn.execute("INSERT INTO imports(id,filename,file_hash,status,created_at,dataset_id,storage_path) VALUES (?,?,?,?,?,?,?)", (import_id, file.filename, digest, "processing", datetime.now(timezone.utc).isoformat(), dataset_id, storage_path))
+        conn.execute(
+            "INSERT INTO imports(id,filename,file_hash,file_size,mapping_json,status,created_at,dataset_id,storage_path,"
+            "progress_phase,processed_rows,worker_attempts) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                import_id, file.filename, digest, len(payload), json.dumps(mapping), "processing",
+                datetime.now(timezone.utc).isoformat(), dataset_id, storage_path, "queued", 0, 0,
+            ),
+        )
+    set_import_progress(import_id, "queued")
     try:
         if object_storage.ENABLED:
             await asyncio.to_thread(object_storage.upload, storage_path, payload)
-        else:
-            (UPLOAD_DIR / f"{import_id}-{Path(file.filename).name}").write_bytes(payload)
     except RuntimeError as exc:
         with DB_LOCK, db() as conn:
             conn.execute("DELETE FROM imports WHERE id=?", (import_id,))
         CANCEL_FLAGS.pop(import_id, None)
         raise HTTPException(502, "Workbook could not be saved to durable storage") from exc
     background_tasks.add_task(process_import, import_id, payload, file.filename, dataset_id, mapping)
+    if object_storage.ENABLED:
+        background_tasks.add_task(mark_import_source_deleted, import_id, storage_path)
     return {"id": import_id, "status": "processing", "filename": file.filename}
 
 @app.get("/api/imports")
@@ -707,9 +1048,19 @@ def imports(dataset_id: str = "default", request: Request = None):
 @app.delete("/api/imports/current")
 def delete_current_import(dataset_id: str = "default"):
     require_dataset(dataset_id)
+    with db() as conn:
+        row = conn.execute(
+            "SELECT id,storage_path FROM imports WHERE dataset_id=? ORDER BY created_at DESC LIMIT 1",
+            (dataset_id,),
+        ).fetchone()
+    if not row:
+        return {"status": "empty"}
+    if object_storage.ENABLED and row["storage_path"]:
+        try:
+            object_storage.delete(row["storage_path"])
+        except RuntimeError as exc:
+            raise HTTPException(502, "Could not remove the temporary workbook; import was not deleted") from exc
     with DB_LOCK, db() as conn:
-        row = conn.execute("SELECT id FROM imports WHERE dataset_id=? ORDER BY created_at DESC LIMIT 1", (dataset_id,)).fetchone()
-        if not row: return {"status": "empty"}
         import_id = row["id"]
         if import_id in CANCEL_FLAGS: CANCEL_FLAGS[import_id].set()
         conn.execute("DELETE FROM records WHERE import_id=?", (import_id,))
@@ -720,9 +1071,18 @@ def delete_current_import(dataset_id: str = "default"):
 @app.get("/api/imports/{import_id}")
 def import_detail(import_id: str, dataset_id: str = "default"):
     result = require_import(import_id, dataset_id)
+    if result["status"] in {"completed", "failed", "cancelled"}:
+        result["progress"] = None
+        return result
     with IMPORT_PROGRESS_LOCK:
         progress = IMPORT_PROGRESS.get(import_id)
-        result["progress"] = dict(progress) if progress else None
+    if progress is None and result.get("progress_phase"):
+        progress = {
+            "phase": result["progress_phase"],
+            "processed_rows": result.get("processed_rows") or 0,
+            "total_rows": result.get("total_rows"),
+        }
+    result["progress"] = dict(progress) if progress else None
     return result
 
 @app.get("/api/stats")

@@ -1,0 +1,28 @@
+import io
+import json
+import unittest
+from unittest.mock import patch
+
+from backend import object_storage
+
+
+class SignedUploadTests(unittest.TestCase):
+    def sign(self, response):
+        with (
+            patch.object(object_storage, "ENABLED", True),
+            patch.object(object_storage, "SUPABASE_URL", "https://project.supabase.co"),
+            patch.object(object_storage, "SERVICE_ROLE_KEY", "test-service-key"),
+            patch.object(object_storage, "urlopen", return_value=io.BytesIO(json.dumps(response).encode())),
+        ):
+            return object_storage.create_signed_upload_url("imports/test/workbook.xlsx")
+
+    def test_rest_response_extracts_token_from_signed_url(self):
+        self.assertEqual(self.sign({"url": "/object/upload/sign/private-imports/test.xlsx?token=signed%2Btoken"}), "signed+token")
+
+    def test_explicit_token_is_supported(self):
+        self.assertEqual(self.sign({"token": "signed-token"}), "signed-token")
+
+    def test_invalid_responses_fail_without_exposing_response(self):
+        for response in ({}, {"url": "/object/upload/sign/test.xlsx"}, {"url": "https://[invalid"}, {"token": 123}, []):
+            with self.subTest(response=response), self.assertRaises(RuntimeError):
+                self.sign(response)

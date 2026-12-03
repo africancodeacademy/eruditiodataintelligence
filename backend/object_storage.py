@@ -1,9 +1,10 @@
 """Private Supabase Storage adapter for durable source workbook files."""
 from __future__ import annotations
 
+import json
 import os
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote
+from urllib.parse import parse_qs, quote, urlsplit, urlunsplit
 from urllib.request import Request, urlopen
 
 
@@ -23,20 +24,26 @@ def configuration_error() -> str | None:
     return None
 
 
-def _request(method: str, object_key: str, payload: bytes | None = None) -> None:
-    if not ENABLED:
-        return
+def _object_url(object_key: str) -> str:
     encoded_key = "/".join(quote(part, safe="") for part in object_key.split("/"))
-    url = f"{SUPABASE_URL}/storage/v1/object/{quote(BUCKET, safe='')}/{encoded_key}"
+    return f"{SUPABASE_URL}/storage/v1/object/{quote(BUCKET, safe='')}/{encoded_key}"
+
+
+def _request(method: str, object_key: str, payload: bytes | None = None) -> bytes:
+    if not ENABLED:
+        return b""
+    url = _object_url(object_key)
     headers = {"apikey": SERVICE_ROLE_KEY, "Authorization": f"Bearer {SERVICE_ROLE_KEY}"}
     if payload is not None:
         headers["Content-Type"] = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         headers["x-upsert"] = "false"
     request = Request(url, data=payload, headers=headers, method=method)
     try:
-        with urlopen(request, timeout=30) as response:
-            response.read()
+        with urlopen(request, timeout=90 if method == "GET" else 30) as response:
+            return response.read()
     except HTTPError as exc:
+        if method == "DELETE" and exc.code == 404:
+            return b""
         detail = exc.read(512).decode("utf-8", "replace")
         raise RuntimeError(f"Supabase Storage returned HTTP {exc.code}: {detail}") from exc
     except (TimeoutError, URLError) as exc:
@@ -47,5 +54,60 @@ def upload(object_key: str, payload: bytes) -> None:
     _request("POST", object_key, payload)
 
 
+def download(object_key: str) -> bytes:
+    return _request("GET", object_key)
+
+
 def delete(object_key: str) -> None:
     _request("DELETE", object_key)
+
+
+def create_signed_upload_url(object_key: str) -> str:
+    if not ENABLED:
+        raise RuntimeError("Supabase Storage is not configured")
+    encoded_key = "/".join(quote(part, safe="") for part in object_key.split("/"))
+    url = f"{SUPABASE_URL}/storage/v1/object/upload/sign/{quote(BUCKET, safe='')}/{encoded_key}"
+    headers = {
+        "apikey": SERVICE_ROLE_KEY,
+        "Authorization": f"Bearer {SERVICE_ROLE_KEY}",
+        "Content-Type": "application/json",
+    }
+    request = Request(url, data=b"{}", headers=headers, method="POST")
+    try:
+        with urlopen(request, timeout=30) as response:
+            result = json.loads(response.read())
+    except HTTPError as exc:
+        detail = exc.read(512).decode("utf-8", "replace")
+        raise RuntimeError(f"Supabase Storage returned HTTP {exc.code}: {detail}") from exc
+    except (TimeoutError, URLError) as exc:
+        raise RuntimeError("Could not reach Supabase Storage") from exc
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise RuntimeError("Supabase Storage returned an invalid signed-upload response") from exc
+    token = result.get("token") if isinstance(result, dict) else None
+    # The Storage REST API returns a URL; the SDK extracts its token for callers.
+    if not token and isinstance(result, dict) and isinstance(result.get("url"), str):
+        try:
+            token = parse_qs(urlsplit(result["url"]).query).get("token", [None])[0]
+        except ValueError as exc:
+            raise RuntimeError("Supabase Storage returned an invalid signed-upload URL") from exc
+    if not isinstance(token, str) or not token:
+        raise RuntimeError("Supabase Storage did not return a signed-upload token")
+    return token
+
+
+def resumable_upload_endpoint() -> str:
+    parsed = urlsplit(SUPABASE_URL)
+    hostname = parsed.hostname
+    if hostname and hostname.endswith(".supabase.co") and not hostname.endswith(".storage.supabase.co"):
+        hostname = hostname.removesuffix(".supabase.co") + ".storage.supabase.co"
+    if not hostname:
+        raise RuntimeError("SUPABASE_URL must include a valid host")
+    netloc = hostname
+    if parsed.port:
+        netloc = f"{hostname}:{parsed.port}"
+    return urlunsplit((parsed.scheme, netloc, "/storage/v1/upload/resumable", "", ""))
+
+
+def browser_upload_origin() -> str:
+    parsed = urlsplit(resumable_upload_endpoint())
+    return urlunsplit((parsed.scheme, parsed.netloc, "", "", ""))

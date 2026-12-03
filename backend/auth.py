@@ -175,7 +175,7 @@ def register(app, db: Callable[[], sqlite3.Connection], frontend_dir) -> None:
         path = request.url.path
         public = path.startswith("/auth/") or path in {
             "/login", "/login.html", "/api/health", "/favicon.ico",
-            "/about.html", "/privacy.html", "/terms.html", "/help.html",
+            "/api/cron/import-worker", "/about.html", "/privacy.html", "/terms.html", "/help.html",
         }
         is_asset = path.rsplit(".", 1)[-1].lower() in {"css", "js", "png", "jpg", "jpeg", "webp", "svg", "ico", "woff", "woff2"}
         user = current_user(request)
