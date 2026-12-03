@@ -200,6 +200,7 @@ window.authReady = (async () => {
             form.elements.confirm_password.value = '';
             document.dispatchEvent(new CustomEvent('authuserchange', {detail:{user}}));
             status.textContent = 'Account updated.';
+            modal.classList.add('hidden');
           } catch (error) { status.textContent = error.message; }
           finally { button.disabled = false; }
         };
