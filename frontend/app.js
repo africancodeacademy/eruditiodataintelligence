@@ -133,17 +133,32 @@ addRecordButton.onclick=()=>{
 let dashboardLoadVersion=0;
 async function load(){
   const version=++dashboardLoadVersion;
+  let loadFailed=false;
   try{
     if(window.authReady)await window.authReady;
     await datasetReady;
     const id=selectedDataset();
-    const [s,i,r]=await Promise.all([api('/api/stats',undefined,id),api('/api/imports',undefined,id),api('/api/records?limit=5000',undefined,id)]);
+    if(version!==dashboardLoadVersion)return;
+    window.showDatasetLoading?.(0);
+    let completed=0;
+    const track=async path=>{
+      const result=await api(path,undefined,id);
+      completed++;
+      if(!loadFailed&&version===dashboardLoadVersion&&id===selectedDataset())window.showDatasetLoading?.(completed*30);
+      return result;
+    };
+    const [s,i,r]=await Promise.all([track('/api/stats'),track('/api/imports'),track('/api/records?limit=5000')]);
     if(version!==dashboardLoadVersion||id!==selectedDataset())return;
     stats(s);renderAnalytics(s);imports(i);window.rows=r;window.dashboardStats={...s,dataset_id:id};document.dispatchEvent(new CustomEvent('datasetstatsready',{detail:window.dashboardStats}));const activeSearch=$('#search')?.value||'';records(activeSearch?r.filter(record=>recordMatches(record,activeSearch)):r);renderQuality(s);
     $('#datasetStatus').textContent='';
+    window.showDatasetLoading?.(100);
   }catch(e){
+    loadFailed=true;
     console.error('Could not load selected dataset',e);
-    if(version===dashboardLoadVersion)$('#datasetStatus').textContent='Could not load this dataset. Use Refresh to try again.';
+    if(version===dashboardLoadVersion){
+      $('#datasetStatus').textContent='Could not load this dataset. Use Refresh to try again.';
+      window.showDatasetLoading?.(0,true);
+    }
   }
 }
 function renderQuality(s){let box=$('#qualitySummary');if(!box){box=document.createElement('div');box.id='qualitySummary';box.className='quality-summary';document.querySelector('#quality')?.appendChild(box)}box.innerHTML=`<button type="button" class="summary-action" id="validatedSummaryBtn"><b>${fmt(s.valid_records)}</b><span>Validated records</span><small>Current selected dataset</small></button><button type="button" class="summary-action" id="rejectedSummaryBtn"><b>${fmt(s.rejected_records)}</b><span>Rejected records</span><small>Needs attention</small></button><button type="button" class="summary-action" id="validationSummaryBtn"><b>${fmt(s.validation_errors)}</b><span>Validation issues</span><small>Rows needing review</small></button><button type="button" class="summary-action" id="duplicateSummaryBtn"><b>${fmt(s.duplicate_errors)}</b><span>Duplicate matches</span><small>Detected during imports</small></button><button type="button" class="summary-action" id="sectorSummaryBtn"><b>${fmt(s.sectors)}</b><span>Sectors represented</span><small>Dataset coverage</small></button>`;if(!document.getElementById('summary-action-style')){const style=document.createElement('style');style.id='summary-action-style';style.textContent='.summary-action{display:block;width:100%;min-height:88px;text-align:left;background:#f9fafb;border:1px solid #eaecf0;border-radius:8px;padding:15px;cursor:pointer;color:inherit;font:inherit;transition:background .15s,border-color .15s}.summary-action b{font-size:22px}.summary-action span{font-size:11px}.summary-action:hover{background:#fff;border-color:#98a2b3}.summary-action:focus-visible{outline:2px solid #667085;outline-offset:2px}.summary-detail-list{max-height:60vh;overflow:auto}.summary-detail-list article{padding:11px 0;border-bottom:1px solid #eaecf0}.summary-detail-list article p{margin:5px 0;color:#667085}.summary-detail-list article small{color:#667085}';document.head.appendChild(style)}}

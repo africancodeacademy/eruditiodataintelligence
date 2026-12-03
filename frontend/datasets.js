@@ -33,6 +33,21 @@
   picker.className = 'dataset-picker';
   picker.textContent = 'Dataset';
   picker.append(selector);
+  const loading = document.createElement('span');
+  loading.id = 'datasetLoadingProgress';
+  loading.hidden = true;
+  loading.setAttribute('role', 'status');
+  loading.setAttribute('aria-live', 'polite');
+  picker.append(loading);
+  let loadingTimer;
+  window.showDatasetLoading = (percent, failed = false) => {
+    clearTimeout(loadingTimer);
+    loading.hidden = false;
+    loading.textContent = failed ? 'Loading failed' : percent === 100 ? 'Loaded 100%' : `Loading ${percent}%`;
+    loading.dataset.failed = String(failed);
+    picker.setAttribute('aria-busy', String(!failed && percent < 100));
+    if (percent === 100 && !failed) loadingTimer = setTimeout(() => { loading.hidden = true; }, 1500);
+  };
   document.querySelector('.welcome').before(picker);
   const deleteDatasetButton = document.createElement('button');
   deleteDatasetButton.type = 'button';

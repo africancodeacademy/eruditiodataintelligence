@@ -2,6 +2,17 @@
   min-width: 0;
 }
 
+#datasetLoadingProgress {
+  display: inline-block;
+  margin-left: 10px;
+  color: #176b53;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+#datasetLoadingProgress[hidden] { display: none; }
+#datasetLoadingProgress[data-failed="true"] { color: #b42318; }
+
 .dataset-builder { display: grid; gap: 16px; color: #344054; }
 .dataset-builder > p { margin: 0; color: #667085; line-height: 1.5; }
 .dataset-builder label { display: grid; gap: 7px; color: #344054; font-size: 12px; font-weight: 600; }
