@@ -10,7 +10,7 @@
     if (Number(stats?.provinces) > 0) reports.push(['Geographic coverage report', 'Summarize the selected dataset’s recorded provincial coverage and record distribution by province, using only geographic fields and counts that are available.']);
     if (stats?.gender_counts?.length || stats?.ethnic_group_counts?.length || stats?.average_age != null) reports.push(['Learner demographics report', 'Summarize the demographic fields available in the selected dataset, such as age, gender, ethnic group and urban/rural categories. Use aggregate counts only and note missing fields.']);
     const assessmentPresent = (window.rows || []).some(row => Object.keys(row).some(key => /assessment|impression/i.test(key) && row[key] != null && String(row[key]).trim() !== ''));
-    if (assessmentPresent) reports.push(['Assessment outcomes report', 'Summarize the assessment fields present in this dataset. Report available pre/post assessment or impression measures, compare only compatible measures, and note missing values and interpretation limits.']);
+    if (assessmentPresent) reports.push(['Assessment outcomes report', 'Summarize the assessment fields present in this dataset. Report available pre/post assessment or impression measures, compare only compatible measures, and include cognitive gain from valid paired pre/post scores with the paired record count, paired averages and gain in percentage points. Note missing values and interpretation limits.']);
     let saved = {};
     try { saved = JSON.parse(localStorage.getItem('eruditio-report-prompts-v1') || '{}'); } catch {}
     try {

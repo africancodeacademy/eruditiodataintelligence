@@ -30,7 +30,8 @@ class AssistantChartInstructionTests(unittest.TestCase):
         opener.open.side_effect = fake_open
 
         payload = main.AssistantRequest(message="Create a scatter plot", model="gpt-6-luna", history=[])
-        with patch.object(main, "require_dataset"), patch.object(main, "stats", return_value={"records": 5}), \
+        gain = {"paired_records": 3, "pre_average_percent": 60, "post_average_percent": 80, "gain_percentage_points": 20}
+        with patch.object(main, "require_dataset"), patch.object(main, "stats", return_value={"records": 5, "cognitive_gain": gain}), \
                 patch.dict(main.os.environ, {"OPENAI_API_KEY": "test-key"}), \
                 patch.object(main.urllib.request, "build_opener", return_value=opener):
             response = main.ai_assistant(payload, dataset_id="default")
@@ -42,6 +43,10 @@ class AssistantChartInstructionTests(unittest.TestCase):
         self.assertIn("never invent", instructions)
         self.assertIn("eruditio-chart", instructions)
         self.assertIn('"records": 5', requests[0]["input"][-1]["content"])
+        self.assertIn(json.dumps(gain), requests[0]["input"][-1]["content"])
+        self.assertIn("must include Cognitive gain", instructions)
+        self.assertIn("Never substitute the difference between unpaired", instructions)
+        self.assertIn("cannot be calculated from valid paired scores", instructions)
 
     def test_report_templates_ignore_earlier_reports_but_followups_keep_history(self):
         requests = []

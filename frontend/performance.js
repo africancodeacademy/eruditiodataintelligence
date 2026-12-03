@@ -86,13 +86,31 @@
       ${window.renderPerformancePipeline(data)}
       <p class="perf-note">Loaded students are counted directly from all existing records in the selected dataset, matching the Records tab. Each record contributes to its own region and sector. Figures include retained records with validation issues. Ambiguous regions stay separate until mapped in Update plan. Reporting periods label a cumulative snapshot; they do not filter learners by training date.</p>
       ${snapshot ? '' : `<section class="perf-card"><h2>Fortnightly reports</h2><p>Save a dated snapshot every two weeks. Saved reports retain their figures as uploads and plans change.</p>${table(['Period starts','Saved','Uploaded','Report'],data.history.length ? data.history.map(r=>`<tr><td>${dateLabel(r.period_start)}</td><td>${esc(new Date(r.created_at).toLocaleString('en-ZA'))}</td><td>${fmt(r.uploaded)}</td><td><button class="secondary-btn" data-report="${r.id}">View report</button></td></tr>`) : ['<tr><td colspan="4">No reports saved yet.</td></tr>'])}</section>`}`;
-    panel.querySelector('#perfRefresh').onclick = () => {snapshot=false; load();};
-    panel.querySelector('#perfPrint').onclick = () => window.print();
-    panel.querySelector('#perfEdit')?.addEventListener('click',openEditor);
-    panel.querySelector('#perfSnapshot')?.addEventListener('click',async event=>{
-      const id=window.selectedDataset(), context=contextVersion; const button=event.currentTarget; button.disabled=true;
-      try {await api('/api/performance/reports',{method:'POST'},id); if(context===contextVersion && id===window.selectedDataset()){await load();if(context===contextVersion)status('Fortnightly report saved.');}} catch(e){if(context===contextVersion && id===window.selectedDataset()){status(e.message);button.disabled=false;}}
+    const busyAction = async (button, label, action) => {
+      const original = button.textContent;
+      button.disabled = true;
+      button.textContent = label;
+      button.setAttribute('aria-busy','true');
+      button.classList.add('action-loading');
+      try { await action(); }
+      finally {
+        button.disabled = false;
+        button.textContent = original;
+        button.removeAttribute('aria-busy');
+        button.classList.remove('action-loading');
+      }
+    };
+    panel.querySelector('#perfRefresh').onclick = event => busyAction(event.currentTarget, 'Refreshing…', async () => {snapshot=false; await load();});
+    panel.querySelector('#perfPrint').onclick = event => busyAction(event.currentTarget, 'Preparing print…', async () => {
+      await document.fonts?.ready;
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      window.print();
     });
+    panel.querySelector('#perfEdit')?.addEventListener('click',openEditor);
+    panel.querySelector('#perfSnapshot')?.addEventListener('click',event=>busyAction(event.currentTarget, 'Saving…', async()=>{
+      const id=window.selectedDataset(), context=contextVersion; const button=event.currentTarget;
+      try {await api('/api/performance/reports',{method:'POST'},id); if(context===contextVersion && id===window.selectedDataset()){await load();if(context===contextVersion)status('Fortnightly report saved.');}} catch(e){if(context===contextVersion && id===window.selectedDataset()){status(e.message);button.disabled=false;}}
+    }));
     panel.querySelectorAll('[data-report]').forEach(button=>button.onclick=async()=>{
       const version=++requestVersion, id=window.selectedDataset();
       try {const report=await api(`/api/performance/reports/${button.dataset.report}`,undefined,id);if(version===requestVersion && id===window.selectedDataset()){snapshot=true;render(report);panel.scrollIntoView();}} catch(e){if(version===requestVersion && id===window.selectedDataset())status(e.message);}

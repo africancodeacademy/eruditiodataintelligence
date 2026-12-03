@@ -1393,7 +1393,7 @@ def ai_assistant(payload: AssistantRequest, dataset_id: str = "default"):
         "duplicate_errors", "validation_errors", "unique_records", "total_with_duplicates",
         "average_age", "min_age", "max_age", "first_date", "last_date", "active_dates",
         "date_range_days", "clean_rows", "province_counts", "session_counts", "gender_counts",
-        "ethnic_group_counts", "urban_rural_counts", "sector_counts", "assessment_aggregates", "history",
+        "ethnic_group_counts", "urban_rural_counts", "sector_counts", "assessment_aggregates", "cognitive_gain", "history",
     )
     context = {key: dashboard.get(key) for key in aggregate_keys}
     system_instructions = (
@@ -1404,6 +1404,11 @@ def ai_assistant(payload: AssistantRequest, dataset_id: str = "default"):
         "Use previous conversation only when relevant to the latest request; do not let an earlier report dictate an unrelated answer. "
         "Select only relevant statistics and analysis, and do not pad a focused request with a general dataset overview. "
         "For report requests, use an appropriate title, evidence-based findings, relevant figures and limitations. "
+        "Assessment summaries and assessment outcomes reports must include Cognitive gain using the supplied cognitive_gain aggregate: "
+        "report paired_records, pre_average_percent, post_average_percent and gain_percentage_points. "
+        "Explain that gain is post minus pre for the same paired group, in percentage points, not percent growth or causal impact. "
+        "Never substitute the difference between unpaired assessment_aggregates averages. "
+        "If paired_records is zero or gain is unavailable, state that cognitive gain cannot be calculated from valid paired scores. "
         "Include practical next steps when useful or requested. Explicitly state when a requested measure (such as attendance, learner risk, "
         "completion, or progress over time) cannot be established from the available fields. The context contains aggregate data only."
         " For requested charts use a fenced code block labelled eruditio-chart containing valid JSON; "
