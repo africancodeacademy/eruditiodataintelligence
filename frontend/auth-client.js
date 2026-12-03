@@ -121,11 +121,7 @@ window.authReady = (async () => {
         body.innerHTML = '<p>Loading administrators…</p>';
         modal.classList.remove('hidden');
         try {
-          const response = await fetch('/auth/users');
-          if (!response.ok) throw new Error('Could not load administrators.');
-          const admins = (await response.json()).filter(item => item.role === 'admin');
-          const esc = value => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-          body.innerHTML = `<ul>${admins.map(item => `<li><b>${esc(item.display_name)}</b> — ${esc(item.email)}</li>`).join('')}</ul><h3>Add administrator</h3><p>Administrators have full access to datasets and account management.</p><form id="adminCreateForm" class="dataset-builder"><label>Full name<input name="display_name" required minlength="2" maxlength="100" autocomplete="name"></label><label>Email address<input name="email" type="email" required maxlength="254" autocomplete="email"></label><label>Password<input name="password" type="password" required minlength="14" maxlength="256" autocomplete="new-password"><small>At least 14 characters</small></label><button class="primary-btn" type="submit">Create administrator</button><p role="status" id="adminCreateStatus"></p></form>`;
+          body.innerHTML = `<h3>Add administrator</h3><p>Administrators have full access to datasets and account management.</p><form id="adminCreateForm" class="dataset-builder"><label>Full name<input name="display_name" required minlength="2" maxlength="100" autocomplete="name"></label><label>Email address<input name="email" type="email" required maxlength="254" autocomplete="email"></label><label>Password<input name="password" type="password" required minlength="14" maxlength="256" autocomplete="new-password"><small>At least 14 characters</small></label><button class="primary-btn" type="submit">Create administrator</button><p role="status" id="adminCreateStatus"></p></form>`;
           const form = body.querySelector('#adminCreateForm');
           form.onsubmit = async submitEvent => {
             submitEvent.preventDefault();
@@ -139,9 +135,6 @@ window.authReady = (async () => {
               const data = await result.json();
               if (!result.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Could not create administrator.');
               form.reset();
-              const item = document.createElement('li');
-              item.textContent = `${data.display_name} — ${data.email}`;
-              body.querySelector('ul').append(item);
               status.textContent = 'Administrator created. They can now sign in.';
             } catch (error) { status.textContent = error.message; }
             finally { button.disabled = false; }

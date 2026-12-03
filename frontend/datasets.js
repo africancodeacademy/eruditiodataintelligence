@@ -39,6 +39,14 @@
   loading.setAttribute('role', 'status');
   loading.setAttribute('aria-live', 'polite');
   picker.append(loading);
+  const refreshDataset = document.createElement('button');
+  refreshDataset.id = 'refreshDatasetBtn';
+  refreshDataset.type = 'button';
+  refreshDataset.className = 'secondary-btn';
+  refreshDataset.textContent = 'Refresh';
+  refreshDataset.setAttribute('aria-label', 'Refresh selected dataset');
+  refreshDataset.onclick = () => window.load();
+  picker.append(refreshDataset);
   let loadingTimer;
   window.showDatasetLoading = (percent, failed = false) => {
     clearTimeout(loadingTimer);
@@ -46,6 +54,7 @@
     loading.textContent = failed ? 'Loading failed' : percent === 100 ? 'Loaded 100%' : `Loading ${percent}%`;
     loading.dataset.failed = String(failed);
     picker.setAttribute('aria-busy', String(!failed && percent < 100));
+    refreshDataset.disabled = !failed && percent < 100;
     if (percent === 100 && !failed) loadingTimer = setTimeout(() => { loading.hidden = true; }, 1500);
   };
   document.querySelector('.welcome').before(picker);
@@ -105,6 +114,7 @@
     workspace.querySelector('small').textContent = 'Selected dataset';
   };
   const changeDataset = id => {
+    if (id === selected) return;
     if (window.authUser?.role === 'data_capturer') {
       const assigned = window.authUser.assigned_dataset_ids || [window.authUser.assigned_dataset_id].filter(Boolean);
       if (!assigned.includes(id)) return;
