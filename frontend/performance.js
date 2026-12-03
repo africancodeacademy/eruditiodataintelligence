@@ -14,11 +14,14 @@
   nav.href = '#performance';
   nav.innerHTML = '<svg class="ui-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="4" y="12" width="2" height="8" rx=".5"/><rect x="11" y="4" width="2" height="16" rx=".5"/><rect x="18" y="8" width="2" height="12" rx=".5"/></svg> Performance';
   document.querySelector('.sidebar nav').append(nav);
-  const style = document.createElement('link'); style.rel='stylesheet'; style.href='/performance.css'; document.head.append(style);
+  const style = document.createElement('link'); style.rel='stylesheet'; style.href='/performance.css?v=20261203-loading-state-1'; document.head.append(style);
   const cognitiveStyle = document.createElement('link'); cognitiveStyle.rel='stylesheet'; cognitiveStyle.href='/cognitive-gain.css?v=20261202-2'; document.head.append(cognitiveStyle);
   let current, live, editing = false, requestVersion = 0, snapshot = false, contextVersion = 0, editorSession = 0;
   let cognitiveStats = window.dashboardStats?.dataset_id ? window.dashboardStats : null;
   const status = message => { panel.querySelector('#perfStatus').textContent = message; };
+  const showLoading = () => {
+    panel.innerHTML = '<div class="perf-loading" role="status" aria-live="polite"><span class="section-label">PROGRAMME DELIVERY</span><h1>Performance</h1><p>Loading performance data for the selected dataset…</p><div class="perf-loading-bar" aria-hidden="true"><i></i></div></div>';
+  };
   const api = (path, options, id) => window.datasetRequest(path, options, id);
   const dateLabel = value => new Date(value + (value.length === 10 ? 'T12:00:00' : '')).toLocaleDateString('en-ZA', {day:'numeric',month:'short',year:'numeric'});
   const metric = (label,value,sub='',className='') => `<article class="perf-metric"><span>${label}</span><strong class="${className}">${value}</strong><small>${sub}</small></article>`;
@@ -128,6 +131,7 @@
 
   async function load() {
     const version=++requestVersion;
+    if (!panel.querySelector('#perfStatus')) showLoading();
     try {
       await window.datasetReady;
       const id=window.selectedDataset(); const data=await api('/api/performance',undefined,id);
@@ -170,7 +174,7 @@
   }
   window.addEventListener('hashchange',route);
   document.addEventListener('recordschange',()=>{if(!panel.hidden && !editing && !snapshot)load();});
-  document.addEventListener('datasetchange',()=>{requestVersion++;contextVersion++;editorSession++;snapshot=false;live=null;current=null;if(editor.open)editor.close();if(!panel.hidden){panel.innerHTML='<h1>Performance</h1><p>Loading selected dataset…</p>';load();}});
+  document.addEventListener('datasetchange',()=>{requestVersion++;contextVersion++;editorSession++;snapshot=false;live=null;current=null;if(editor.open)editor.close();if(!panel.hidden)load();});
 
   route();
 })();
