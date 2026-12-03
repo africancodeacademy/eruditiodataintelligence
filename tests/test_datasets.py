@@ -18,6 +18,19 @@ from backend import main
 
 
 class DatasetTests(unittest.TestCase):
+    def test_mojibake_text_is_repaired(self):
+        value = (
+            "Z" + chr(0xe2) + chr(0x80) + chr(0x94)
+            + "Free State " + chr(0xc2) + chr(0xb7)
+            + " U" + chr(0xe2) + chr(0x80) + chr(0x99) + "rban"
+        )
+        repaired = main.clean_text(value)
+        self.assertEqual(
+            repaired,
+            "Z" + chr(0x2014) + "Free State " + chr(0xb7)
+            + " U" + chr(0x2019) + "rban",
+        )
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)

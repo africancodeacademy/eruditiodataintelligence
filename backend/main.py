@@ -474,6 +474,15 @@ def parse_num(value):
 def clean_text(value):
     if value is None: return None
     value = unicodedata.normalize("NFKC", str(value)).replace("\u00a0", " ")
+    if any(marker in value for marker in ("Ã", "Â", "â")):
+        for _ in range(2):
+            try:
+                repaired = value.encode("latin-1").decode("utf-8")
+            except (UnicodeEncodeError, UnicodeDecodeError):
+                break
+            if repaired == value:
+                break
+            value = repaired
     return re.sub(r"\s+", " ", value).strip()
 
 def split_combined_names(item: dict) -> dict[str, str]:
@@ -1439,6 +1448,7 @@ def records(limit: int = Query(100, ge=1, le=5000), search: str = "", offset: in
             item = dict(row)
             try: item = {**json.loads(item.get("raw_json") or "{}"), **item}
             except json.JSONDecodeError: pass
+            item = {key: clean_text(value) if isinstance(value, str) else value for key, value in item.items()}
             output.append(item)
         return output
 
