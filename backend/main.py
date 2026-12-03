@@ -55,8 +55,9 @@ def set_import_progress(import_id: str, phase: str, processed: int = 0, total: i
         return
     with db() as conn:
         conn.execute(
-            "UPDATE imports SET progress_phase=?,processed_rows=?,total_rows=CASE WHEN ? IS NULL THEN total_rows ELSE ? END WHERE id=?",
-            (phase, processed, total, total, import_id),
+            "UPDATE imports SET progress_phase=?,processed_rows=?,"
+            "total_rows=COALESCE(CAST(? AS INTEGER),total_rows) WHERE id=?",
+            (phase, processed, total, import_id),
         )
 
 config_errors = auth.production_config_errors()
