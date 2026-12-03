@@ -248,6 +248,7 @@ document.querySelector('.sidebar nav')?.after(sidebarAddRecord);
 const workspaceHeader=document.querySelector('.topbar');
 if(workspaceHeader){
   workspaceHeader.id='workspaceHeader';
+  document.body.prepend(workspaceHeader);
   const wordmark=document.createElement('div');
   wordmark.className='workspace-wordmark';
   wordmark.textContent='Eruditio Data Intelligence';

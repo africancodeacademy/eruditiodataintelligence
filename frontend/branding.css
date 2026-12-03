@@ -1933,7 +1933,7 @@ html body.assistant-open #eruditioNavigation #sidebarAddRecord {
 
 /* The full-width header sits above both navigation and workspace. */
 html body #workspaceHeader {
-  position:fixed!important; inset:0 0 auto 0!important; width:100%!important;
+  position:relative!important; inset:auto!important; width:100%!important;
   height:78px!important; z-index:45!important; margin:0!important;
   padding:0 28px 0 0!important; display:flex!important; gap:24px!important;
   background:#fff!important; border-bottom:1px solid #eaecf0!important;
@@ -2004,7 +2004,7 @@ html body.assistant-open #eruditioNavigation#eruditioNavigation nav a > span:not
 }
 html body.assistant-open main.app-shell { margin-left:64px!important; }
 #eruditioNavigation#eruditioNavigation { top:78px!important; bottom:0!important; padding-top:10px!important; }
-html body main.app-shell { padding-top:78px!important; margin-left:225px!important; }
+html body main.app-shell { padding-top:0!important; margin-left:225px!important; }
 @media(max-width:760px) {
   html body #workspaceHeader { padding-right:12px!important; gap:8px!important; }
   #workspaceHeader .workspace-wordmark { width:auto; flex:1; padding-left:20px; }
