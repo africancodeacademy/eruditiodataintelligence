@@ -109,6 +109,97 @@ class DatasetTests(unittest.TestCase):
         self.assertEqual(row["extra_notes"], "Retained")
         self.assertEqual(row["learner_name"], "Test Learner")
 
+    def test_import_uses_database_fields_from_supplied_template(self):
+        values = {
+            "NO": [1],
+            "SUPPLIER_NAME": ["Eruditio"],
+            "DATE": ["09/04/2026"],
+            "REGISTER_NUMBER": [1],
+            "SESSION_NR": ["FS-PB-001"],
+            "FILE_CODE": ["FS-PB-001"],
+            "FACILITATOR_NAME": ["Dimpho"],
+            "FACILITATOR_SURNAME": ["Machakela"],
+            "VENUE": ["CWP Kronstad"],
+            "PROVINCE": ["Free State"],
+            "MUNICIPALITY": ["Fezile Dabi District Municipality"],
+            "VILLAGE_TOWN": ["Bultfontein"],
+            "URBAN_RURAL": ["Rural"],
+            "LEARNER_NAME": ["Botumelo"],
+            "LEARNER_SURNAME": ["Mahlatsi"],
+            "ID_NUMBER": ["0606110720887"],
+            "DATE_OF_BIRTH": ["06/11/2007"],
+            "AGE": [19],
+            "GENDER": ["Female"],
+            "ETHNIC_GROUP": ["African"],
+            "CONTACT_NUMBER": ["0797124931"],
+            "BANK_ACC": ["Yes"],
+            "INCOME_PER_MONTH": ["Zero to R20,833 per month"],
+            "EMPLOYMENT_STATUS": ["Unemployed"],
+            "PRE_ASSESSMENT": [9.5],
+            "PRE": ["56%"],
+            "POST_ASSESSMENT": [14],
+            "POST": ["14%"],
+            "OVERALL_IMPRESSION": [8],
+            "IMPRESSION": ["100%"],
+            "SHEETS_MATCHING_REGISTER": ["Yes"],
+            "SECTOR": ["Personal Banking"],
+        }
+        stream = io.BytesIO()
+        pd.DataFrame(values).to_excel(stream, index=False)
+        payload = stream.getvalue()
+
+        async def run():
+            tasks = BackgroundTasks()
+            result = await main.upload(
+                tasks,
+                UploadFile(filename="template.xlsx", file=io.BytesIO(payload)),
+                self.other,
+                "{}",
+            )
+            await tasks()
+            return result
+
+        imported = asyncio.run(run())
+        self.assertEqual(main.import_detail(imported["id"], self.other)["status"], "completed")
+        row = self.rows(self.other)[0]
+        expected = {
+            "record_number": "1",
+            "supplier_name": "Eruditio",
+            "session_date": "2026-04-09",
+            "register_number": "1",
+            "session_number": "FS-PB-001",
+            "file_code": "FS-PB-001",
+            "facilitator_name": "Dimpho",
+            "facilitator_surname": "Machakela",
+            "venue": "CWP Kronstad",
+            "province": "Free State",
+            "municipality": "Fezile Dabi District Municipality",
+            "village_town": "Bultfontein",
+            "urban_rural": "Rural",
+            "learner_name": "Botumelo",
+            "learner_surname": "Mahlatsi",
+            "id_number": "0606110720887",
+            "date_of_birth": "2007-11-06",
+            "age": 19,
+            "gender": "Female",
+            "ethnic_group": "African",
+            "contact_number": "0797124931",
+            "bank_account": "Yes",
+            "income_band": "Zero to R20,833 per month",
+            "employment_status": "Unemployed",
+            "pre_assessment": 9.5,
+            "pre_assessment_percent": 56.0,
+            "post_assessment": 14.0,
+            "post_assessment_percent": 14.0,
+            "overall_impression": 8.0,
+            "overall_impression_percent": 100.0,
+            "register_match": "Yes",
+            "sector": "Personal Banking",
+        }
+        for field, value in expected.items():
+            with self.subTest(field=field):
+                self.assertEqual(row[field], value)
+
     def test_clear_import_history_preserves_records_and_active_imports(self):
         completed = self.upload("default")
         other_dataset_import = self.upload(self.other)

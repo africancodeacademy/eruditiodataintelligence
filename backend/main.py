@@ -552,6 +552,10 @@ def clean_percentage(value):
     value = parse_num(value)
     return round(value, 2) if value is not None else None
 
+def normalize_upload_date(value):
+    parsed = pd.to_datetime(value, errors="coerce", dayfirst=True)
+    return parsed.strftime("%Y-%m-%d") if pd.notna(parsed) else None
+
 def clean_record(item):
     for key, value in list(item.items()):
         if isinstance(value, str): item[key] = clean_text(value)
@@ -561,8 +565,8 @@ def clean_record(item):
         if item.get(field): item[field] = clean_text(item[field])
     item["id_number"] = clean_id(item.get("id_number"))
     item["contact_number"] = clean_phone(item.get("contact_number"))
-    item["session_date"] = pd.to_datetime(item.get("session_date"), errors="coerce").strftime("%Y-%m-%d") if pd.notna(pd.to_datetime(item.get("session_date"), errors="coerce")) else None
-    item["date_of_birth"] = pd.to_datetime(item.get("date_of_birth"), errors="coerce").strftime("%Y-%m-%d") if pd.notna(pd.to_datetime(item.get("date_of_birth"), errors="coerce")) else None
+    item["session_date"] = normalize_upload_date(item.get("session_date"))
+    item["date_of_birth"] = normalize_upload_date(item.get("date_of_birth"))
     for field in ("pre_assessment", "pre_assessment_percent", "post_assessment", "post_assessment_percent", "overall_impression", "overall_impression_percent"):
         item[field] = clean_percentage(item.get(field))
     if item.get("income_band"):
@@ -619,7 +623,6 @@ def process_import(import_id: str, payload: bytes, filename: str, dataset_id: st
                 row_errors.append(("id_number", "ID number is missing and must be corrected"))
             if item.get("gender") and item["gender"].lower() not in {"male", "female"}:
                 row_errors.append(("gender", "Expected Male or Female"))
-            item["session_date"] = pd.to_datetime(item.get("session_date"), errors="coerce").strftime("%Y-%m-%d") if pd.notna(pd.to_datetime(item.get("session_date"), errors="coerce")) else None
             for field in ("pre_assessment", "post_assessment", "overall_impression"):
                 item[field] = parse_num(item.get(field))
             original_clean_item = raw_input_item

@@ -31,6 +31,7 @@ Your selection is remembered in this browser. Existing data is migrated automati
 3. Review the column mapping. Standard learner-template headers are recognised automatically;
    differently named columns can be mapped to learner, identity, date, province, session, and
    assessment fields. Learner name, ID number, session date, and province mappings are required.
+   Session and birth dates use South African day/month/year interpretation when entered as text.
    Extra columns are retained in record details; they do not become separate dashboard metrics.
    If two columns are suggested for the same learner field, the conflicting columns are
    highlighted. Choose the correct column and keep the other as an extra or map it elsewhere.
