@@ -33,7 +33,7 @@ Do not treat the existing Production variables or live deployment as evidence th
 1. The browser computes a SHA-256 digest and sends only filename, file size, and digest to the app.
 2. The app creates an import row and a short-lived Supabase signed upload token. The browser sends the `.xlsx` file directly to Supabase Storage using resumable TUS chunks; Vercel does not receive the browser's upload body.
 3. After upload, Vercel reads the workbook from private Storage to preview headers. When the user confirms the mapping, the app stores a durable queue job.
-4. The per-minute Vercel Cron worker downloads and processes the workbook, commits the resulting rows and job status, then deletes the source file. Failed deletion is retried by later worker runs. An abandoned upload is removed after 24 hours.
+4. The browser starts an authenticated `/api/imports/{id}/process` request while polling progress independently. This starts processing on local and preview deployments too. The request and the per-minute Vercel Cron worker share database leases so only one worker claims a job. Processing commits the resulting rows and job status, then deletes the source file. Cron recovers expired leases and retries failed deletion; abandoned uploads expire after 24 hours.
 
 Apply `supabase/migrations/20261203120000_temporary_durable_imports.sql` to the intended Supabase project before deploying this version. The migration raises the bucket cap to 15 MiB, adds durable job/progress/cleanup columns, and marks old in-memory `processing` imports as failed so they can be uploaded again. It has not been applied by this code change. Also verify the project's global Storage file-size setting is at least 15 MiB.
 

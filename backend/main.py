@@ -620,8 +620,9 @@ def process_import(import_id: str, payload: bytes, filename: str, dataset_id: st
                 cols = ["import_id"] + list(item.keys())
                 vals = [import_id] + list(item.values())
                 quoted_cols = ",".join(f'"{col}"' for col in cols)
-                try: conn.execute(f"INSERT INTO records ({quoted_cols}) VALUES ({','.join('?' for _ in vals)})", vals)
-                except sqlite3.IntegrityError: errors.append({"import_id": import_id, "row_number": 0, "field": "id_number", "message": "Duplicate record already exists", "raw_json": json.dumps(item)})
+                inserted = conn.execute(f"INSERT INTO records ({quoted_cols}) VALUES ({','.join('?' for _ in vals)}) ON CONFLICT DO NOTHING", vals)
+                if not inserted.rowcount:
+                    errors.append({"import_id": import_id, "row_number": 0, "field": "id_number", "message": "Duplicate record already exists", "raw_json": json.dumps(item)})
             for item in rejected:
                 cols = ["import_id"] + list(item.keys()); vals = [import_id] + list(item.values()); quoted_cols = ",".join(f'"{col}"' for col in cols)
                 conn.execute(f"INSERT OR IGNORE INTO records ({quoted_cols}) VALUES ({','.join('?' for _ in vals)})", vals)
@@ -644,19 +645,23 @@ def process_import(import_id: str, payload: bytes, filename: str, dataset_id: st
         with IMPORT_PROGRESS_LOCK:
             IMPORT_PROGRESS.pop(import_id, None)
 
-def claim_next_import() -> dict | None:
+def claim_next_import(import_id: str | None = None) -> dict | None:
     now = datetime.now(timezone.utc)
     now_text = now.isoformat()
     lease_until = (now + IMPORT_LOCK_DURATION).isoformat()
     query = (
-        "SELECT id FROM imports WHERE status='queued' OR "
-        "(status='processing' AND worker_lock_until IS NOT NULL AND worker_lock_until<=?) "
-        "ORDER BY created_at LIMIT 1"
+        "SELECT id FROM imports WHERE (status='queued' OR "
+        "(status='processing' AND worker_lock_until IS NOT NULL AND worker_lock_until<=?)) "
     )
+    params = [now_text]
+    if import_id is not None:
+        query += "AND id=? "
+        params.append(import_id)
+    query += "ORDER BY created_at LIMIT 1"
     with DB_LOCK, db() as conn:
         if is_postgres(conn):
             query += " FOR UPDATE SKIP LOCKED"
-        row = conn.execute(query, (now_text,)).fetchone()
+        row = conn.execute(query, params).fetchone()
         if not row:
             return None
         import_id = row["id"]
@@ -967,6 +972,19 @@ def start_stored_import(import_id: str, payload: ImportStartRequest, dataset_id:
     set_import_progress(import_id, "queued", 0, 0)
     return {"id": import_id, "status": "queued", "filename": import_row["filename"]}
 
+@app.post("/api/imports/{import_id}/process")
+def process_stored_import(import_id: str, dataset_id: str = "default", request: Request = None):
+    require_dataset(dataset_id)
+    if request is not None:
+        capturer_dataset(request, dataset_id)
+    require_import(import_id, dataset_id)
+    # Keep processing inside a live request, including on preview deployments
+    # where cron does not run. The same lease prevents concurrent cron/browser work.
+    job = claim_next_import(import_id)
+    if job:
+        run_import_job(job)
+    return import_detail(import_id, dataset_id)
+
 @app.post("/api/imports/preview")
 async def preview_import(file: UploadFile = File(...)):
     if IS_VERCEL:
@@ -1076,7 +1094,7 @@ def import_detail(import_id: str, dataset_id: str = "default"):
         return result
     with IMPORT_PROGRESS_LOCK:
         progress = IMPORT_PROGRESS.get(import_id)
-    if progress is None and result.get("progress_phase"):
+    if (DATABASE_URL or progress is None) and result.get("progress_phase"):
         progress = {
             "phase": result["progress_phase"],
             "processed_rows": result.get("processed_rows") or 0,

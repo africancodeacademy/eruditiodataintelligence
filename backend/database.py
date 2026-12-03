@@ -124,7 +124,9 @@ class Connection:
     def executemany(self, sql: str, parameters: Iterable[Any]):
         sql, _ = _postgres_sql(sql)
         try:
-            return Cursor(self._connection.executemany(sql, parameters))
+            cursor = self._connection.cursor()
+            cursor.executemany(sql, parameters)
+            return Cursor(cursor)
         except Exception as error:
             if psycopg and isinstance(error, psycopg.IntegrityError):
                 raise sqlite3.IntegrityError(str(error)) from error

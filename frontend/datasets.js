@@ -257,6 +257,15 @@
     else progressBar.value = percent;
   };
   progressClose.addEventListener('click', () => progressDialog.close());
+  const processingRequests = new Set();
+  const startImportWorker = (id, datasetId) => {
+    if (processingRequests.has(id)) return;
+    processingRequests.add(id);
+    // Do not await this long request: progress polling must stay independent.
+    window.datasetRequest(`/api/imports/${encodeURIComponent(id)}/process`, {method: 'POST'}, datasetId)
+      .catch(error => console.error('Import worker request interrupted; checking durable status', error))
+      .finally(() => processingRequests.delete(id));
+  };
   const monitorImport = async (id, datasetId, version) => {
     if (version !== progressVersion) return;
     clearTimeout(progressTimer);
@@ -277,6 +286,9 @@
         return;
       }
       if (!['queued', 'processing'].includes(result.status)) throw new Error(`Unknown import status: ${result.status}`);
+      if (result.status === 'queued' || (result.worker_lock_until && Date.parse(result.worker_lock_until) <= Date.now())) {
+        startImportWorker(id, datasetId);
+      }
       const progress = result.progress;
       if (!progress) {
         setProgress('Progress unavailable', 'The durable worker has not reported progress yet. Check again shortly.');
@@ -290,7 +302,7 @@
       } else if (progress.phase === 'saving') {
         setProgress('Saving records', 'Rows have been checked. The import is not complete until saving finishes.');
       } else if (result.status === 'queued' || progress.phase === 'queued') {
-        setProgress('Queued for processing', 'The import worker will start this workbook shortly.');
+        setProgress('Starting import', 'Starting the workbook processor. Progress will update automatically.');
       } else {
         setProgress(progress.phase === 'uploading' ? 'Uploading workbook' : 'Reading workbook', 'Preparing the import.');
       }

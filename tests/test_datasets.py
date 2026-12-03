@@ -269,6 +269,47 @@ class DatasetTests(unittest.TestCase):
             main.create_import_upload(payload, self.other)
         self.assertEqual(error.exception.status_code, 413)
 
+    def test_browser_worker_processes_only_requested_job_and_is_idempotent(self):
+        data, mapping = self.workbook()
+        ids = []
+        with (
+            patch.object(main.object_storage, "ENABLED", True),
+            patch.object(main.object_storage, "create_signed_upload_url", return_value="token"),
+            patch.object(main.object_storage, "download", return_value=data),
+            patch.object(main.object_storage, "delete"),
+            patch.object(main.object_storage, "resumable_upload_endpoint", return_value="https://storage.example"),
+        ):
+            for dataset_id in ("default", self.other):
+                job = main.create_import_upload(main.ImportUploadRequest(
+                    filename="browser.xlsx", file_size=len(data), sha256=hashlib.sha256(data).hexdigest()
+                ), dataset_id)
+                ids.append(job["id"])
+                asyncio.run(main.preview_stored_import(job["id"], dataset_id))
+                main.start_stored_import(job["id"], main.ImportStartRequest(mapping=mapping), dataset_id)
+            with self.assertRaises(HTTPException):
+                main.process_stored_import(ids[1], "default")
+            result = main.process_stored_import(ids[1], self.other)
+            self.assertEqual(result["status"], "completed")
+            self.assertEqual(result["valid_rows"], 1)
+            self.assertEqual(main.import_detail(ids[0], "default")["status"], "queued")
+            self.assertEqual(main.process_stored_import(ids[1], self.other)["worker_attempts"], 1)
+            active = main.claim_next_import(ids[0])
+            self.assertIsNotNone(active)
+            self.assertIsNone(main.claim_next_import(ids[0]))
+
+    def test_shared_database_progress_overrides_stale_instance_cache(self):
+        job = self.upload(self.other)
+        with main.db() as conn:
+            conn.execute("UPDATE imports SET status='processing',progress_phase='checking',processed_rows=250,total_rows=500 WHERE id=?", (job["id"],))
+        main.IMPORT_PROGRESS[job["id"]] = {"phase": "queued", "processed_rows": 0, "total_rows": 0}
+        try:
+            with patch.object(main, "DATABASE_URL", "postgres://test"):
+                result = main.import_detail(job["id"], self.other)
+            self.assertEqual(result["progress"]["processed_rows"], 250)
+            self.assertEqual(result["progress"]["phase"], "checking")
+        finally:
+            main.IMPORT_PROGRESS.pop(job["id"], None)
+
     def test_failed_replacement_preserves_previous_import_data(self):
         self.upload(self.other, filename="replacement.xlsx")
         data, _ = self.workbook()
