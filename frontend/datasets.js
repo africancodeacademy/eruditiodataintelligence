@@ -422,6 +422,9 @@
     return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, '0')).join('');
   };
   const tusUpload = async (input, config, onProgress) => {
+    if (typeof config.token !== 'string' || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(config.token)) {
+      throw new Error('The server returned an invalid signed upload token. Deploy the latest backend, refresh this page, and select the workbook again.');
+    }
     const key = `eruditio-import-upload:${config.id}`;
     const metadata = {
       bucketName: config.bucket,

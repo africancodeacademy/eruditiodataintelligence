@@ -8,7 +8,7 @@ const source = fs.readFileSync(path.join(__dirname, '../frontend/datasets.js'), 
 const uploader = source.slice(source.indexOf('  const tusUpload ='), source.indexOf('  const resolveImportDataset ='));
 async function run(resume) {
   const config = {id: 'job', bucket: 'private-imports', storage_path: 'imports/test.xlsx',
-    token: 'signed-token', sha256: 'checksum', upload_endpoint: 'https://storage.example/upload/resumable'};
+    token: 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1cGxvYWQifQ.signature', sha256: 'checksum', upload_endpoint: 'https://storage.example/upload/resumable'};
   const input = new Blob([new Uint8Array(7 * 1024 * 1024)]);
   const sessionUrl = `${config.upload_endpoint}/session`;
   const stored = new Map(resume ? [['eruditio-import-upload:job', JSON.stringify({url: sessionUrl, sha256: config.sha256, size: input.size})]] : []);
@@ -48,6 +48,12 @@ async function run(resume) {
   assert.equal(posts, resume ? 0 : 1);
   assert.equal(patches, resume ? 1 : 2);
 }
-Promise.resolve().then(() => run(false)).then(() => run(true)).then(() => {
+async function rejectInvalidTokens() {
+  const upload = vm.runInNewContext(`${uploader}\ntusUpload`);
+  for (const token of [undefined, null, 123, 'sb_secret_private', 'signed-token', 'a.b.', 'a.b.c?token=secret']) {
+    await assert.rejects(upload({}, {token}, () => {}), /invalid signed upload token/);
+  }
+}
+Promise.resolve().then(rejectInvalidTokens).then(() => run(false)).then(() => run(true)).then(() => {
   console.log('Excel upload authentication and resume tests passed.');
 }).catch(error => { console.error(error); process.exitCode = 1; });
