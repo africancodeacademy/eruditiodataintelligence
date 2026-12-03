@@ -1338,6 +1338,10 @@ html body .content > .dataset-picker {
   z-index: 2;
 }
 
+html body .content > .dataset-picker:has(+ #datasetStatus:not(:empty)) {
+  margin-bottom: 0 !important;
+}
+
 html body .welcome .welcome-date,
 html body .welcome .welcome-clock,
 html body .welcome .welcome-clock-part,
