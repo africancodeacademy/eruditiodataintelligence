@@ -37,6 +37,8 @@ Do not treat the existing Production variables or live deployment as evidence th
 
 Apply `supabase/migrations/20261203120000_temporary_durable_imports.sql` to the intended Supabase project before deploying this version. The migration raises the bucket cap to 15 MiB, adds durable job/progress/cleanup columns, and marks old in-memory `processing` imports as failed so they can be uploaded again. It has not been applied by this code change. Also verify the project's global Storage file-size setting is at least 15 MiB.
 
+If Supabase returns HTTP 400 while starting a resumable upload, check the response detail shown in the import dialog. Confirm the `private-imports` bucket exists, the durable-import migration has been applied, and the project's global Storage file-size limit is at least 15 MiB; the bucket-level limit alone is not sufficient.
+
 Add a random `CRON_SECRET` of at least 16 characters to Vercel Production and redeploy. Vercel sends it as a bearer token when invoking `/api/cron/import-worker`; the endpoint refuses to run when the secret is missing or invalid. Confirm the Vercel project remains on Pro or Enterprise, because Hobby does not support a per-minute schedule.
 
 ## Environment variables

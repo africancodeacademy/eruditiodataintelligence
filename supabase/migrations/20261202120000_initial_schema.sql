@@ -31,7 +31,7 @@ create index if not exists idx_auth_sessions_expiry on public.auth_sessions (exp
 -- Source workbooks may contain personal information. Keep the bucket private;
 -- the backend uses its server-only service role credential for object writes.
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
-values ('private-imports', 'private-imports', false, 4194304,
+values ('private-imports', 'private-imports', false, 15728640,
   array['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'])
 on conflict (id) do update set
   public = false,

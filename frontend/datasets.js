@@ -435,6 +435,18 @@
       for (const byte of bytes) binary += String.fromCharCode(byte);
       return btoa(binary);
     };
+    const storageErrorDetail = async response => {
+      try {
+        const body = await response.json();
+        if (!body || typeof body !== 'object') return '';
+        const detail = [body.message, body.error_description, body.error, body.code]
+          .find(value => typeof value === 'string' && value.trim());
+        return detail ? detail.replace(/\s+/g, ' ').slice(0, 240) : '';
+      } catch (error) {
+        if (error instanceof SyntaxError) return '';
+        throw error;
+      }
+    };
     const uploadHeaders = Object.entries(metadata).map(([name, value]) => `${name} ${encodeMetadata(value)}`).join(',');
     const headOffset = async url => {
       const response = await fetch(url, {method: 'HEAD', headers: {'Tus-Resumable': '1.0.0', 'x-signature': config.token}, credentials: 'omit'});
@@ -454,7 +466,14 @@
         },
         credentials: 'omit'
       });
-      if (!response.ok) throw new Error(`Supabase could not start the upload (${response.status}).`);
+      if (!response.ok) {
+        const detail = await storageErrorDetail(response);
+        const reason = detail ? `: ${detail}` : '';
+        const sizeHint = response.status === 400
+          ? ' Check that the private-imports bucket and project upload limit allow this workbook (up to 15 MiB).'
+          : '';
+        throw new Error(`Supabase could not start the upload (${response.status})${reason}.${sizeHint}`);
+      }
       const location = response.headers.get('Location');
       if (!location) throw new Error('Supabase did not return a resumable upload URL.');
       const url = new URL(location, config.upload_endpoint).href;
