@@ -89,6 +89,19 @@
   transform: none !important;
 }
 
+/* Keep refresh stationary while its request runs; the percent status remains visible. */
+#refreshDatasetBtn.action-loading {
+  opacity: 1 !important;
+}
+#refreshDatasetBtn.action-loading::after {
+  display: none !important;
+  animation: none !important;
+}
+#refreshDatasetBtn.action-loading svg {
+  animation: none !important;
+  transform: none !important;
+}
+
 #refreshDatasetBtn:hover,
 #refreshDatasetBtn:focus,
 #refreshDatasetBtn:focus-visible,
