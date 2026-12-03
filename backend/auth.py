@@ -293,6 +293,27 @@ def register(app, db: Callable[[], sqlite3.Connection], frontend_dir) -> None:
                     item["assigned_dataset_ids"] = [item["assigned_dataset_id"]]
             return users
 
+    @app.post("/auth/admins", status_code=201)
+    def create_admin(payload: SetupRequest, request: Request):
+        user = current_user(request)
+        if not user or user["role"] != "admin":
+            raise HTTPException(403, "Administrator access required")
+        if len(payload.password) < 14:
+            raise HTTPException(422, "Use a password containing at least 14 characters")
+        name = payload.display_name.strip()
+        email = payload.email.strip().lower()
+        if len(name) < 2 or "@" not in email:
+            raise HTTPException(422, "Enter a full name and valid email address")
+        with db() as conn:
+            try:
+                cursor = conn.execute(
+                    "INSERT INTO users(email,password_hash,display_name,role,created_at) VALUES (?,?,?,?,?)",
+                    (email, _hash_password(payload.password), name, "admin", _utcnow().isoformat()),
+                )
+            except sqlite3.IntegrityError as error:
+                raise HTTPException(409, "A user with that email already exists") from error
+        return {"id": cursor.lastrowid, "email": email, "display_name": name, "role": "admin"}
+
     @app.post("/auth/users", status_code=201)
     def create_user(payload: UserCreate, request: Request):
         user = current_user(request)

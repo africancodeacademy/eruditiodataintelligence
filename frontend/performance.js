@@ -72,7 +72,7 @@
     current = data;
     const allSectors = [...new Set([...data.regions.flatMap(r=>r.sectors.map(s=>s.sector)), ...data.pipeline.map(p=>p.sector)])];
     panel.innerHTML = `<div class="perf-heading"><div><span class="section-label">PROGRAMME DELIVERY</span><h1>Performance</h1><p>${esc(data.dataset_name)} · ${snapshot ? 'Saved report' : 'Live progress'} · ${dateLabel(data.period_start)} “ ${dateLabel(data.period_end)}</p></div><div class="perf-actions"><button class="secondary-btn" id="perfRefresh">${snapshot ? 'Back to live' : 'Refresh'}</button><button class="secondary-btn" id="perfPrint">Print / PDF</button>${snapshot ? '' : '<button class="secondary-btn" id="perfSnapshot">Save fortnightly report</button><button class="primary-btn" id="perfEdit">Update plan</button>'}</div></div>
-      <p id="perfStatus" role="status">${snapshot ? 'Frozen figures as at ' : 'Updated '}${esc(new Date(data.as_of).toLocaleString('en-ZA'))}${snapshot ? '' : ' · Refreshes every 15 seconds'}</p>
+      <p id="perfStatus" role="status">${snapshot ? 'Frozen figures as at ' : 'Updated '}${esc(new Date(data.as_of).toLocaleString('en-ZA'))}</p>
       ${!data.target && !snapshot ? '<div class="perf-notice">Start with <b>Update plan</b>: enter the programme target. Onboarding totals, regional and sector counts, and sessions are calculated from this dataset automatically.</div>' : ''}
       <div class="perf-kpis">${metric('Programme target',fmt(data.target),'Planned individuals')}${metric('Students onboarded',fmt(data.onboarded),'Calculated from existing records')}${metric('Students loaded',fmt(data.uploaded),'Existing records in this dataset')}${metric('Remaining to target',fmt(data.remaining),'Target minus existing records')}</div>
       <section class="perf-upload"><div><span class="section-label">UPLOAD PROGRESS</span><h2>${fmt(data.uploaded)} of ${fmt(data.target)} target students loaded</h2><p>${data.upload_percent == null ? 'Set a programme target to track progress.' : `${pct(data.upload_percent)} uploaded · ${fmt(data.remaining)} still needed to meet target`}</p></div><strong>${pct(data.upload_percent)}</strong>${progress(data.upload_percent,'Records loaded against target')}</section>
@@ -153,7 +153,7 @@
   window.addEventListener('hashchange',route);
   document.addEventListener('recordschange',()=>{if(!panel.hidden && !editing && !snapshot)load();});
   document.addEventListener('datasetchange',()=>{requestVersion++;contextVersion++;editorSession++;snapshot=false;live=null;current=null;if(editor.open)editor.close();if(!panel.hidden){panel.innerHTML='<h1>Performance</h1><p>Loading selected dataset…</p>';load();}});
-  setInterval(()=>{if(!panel.hidden && !editing && !snapshot && !document.hidden)load();},15000);
+
   route();
 })();
 

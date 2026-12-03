@@ -101,3 +101,25 @@ def test_login_rate_limit_ignores_spoofed_forwarded_for(tmp_path, monkeypatch):
     assert first_key == second_key
     assert first_key.startswith("testclient:")
     auth._attempts.clear()
+
+def test_admin_can_create_another_admin(tmp_path, monkeypatch):
+    client = auth_client(tmp_path, monkeypatch)
+    initial = {"display_name": "First Admin", "email": "first@example.com", "password": "a-secure-test-password"}
+    new = {"display_name": "Second Admin", "email": "SECOND@example.com", "password": "another-secure-password"}
+    assert client.post('/auth/admins', json=new).status_code == 403
+    assert client.post('/auth/setup', json=initial).status_code == 201
+    assert client.post('/auth/login', json=initial).status_code == 200
+    assert client.post('/auth/admins', json={**new, 'password': 'shortpass'}).status_code == 422
+    created = client.post('/auth/admins', json=new)
+    assert created.status_code == 201
+    assert created.json()['role'] == 'admin'
+    assert created.json()['email'] == 'second@example.com'
+    assert 'password' not in created.json()
+    assert client.post('/auth/admins', json=new).status_code == 409
+    client.post('/auth/logout')
+    assert client.post('/auth/login', json=new).status_code == 200
+    assert client.get('/auth/users').status_code == 200
+    assert client.post('/auth/users', json={**initial, 'email': 'capturer@example.com', 'assigned_dataset_ids': ['default']}).status_code == 201
+    client.post('/auth/logout')
+    assert client.post('/auth/login', json={**initial, 'email': 'capturer@example.com'}).status_code == 200
+    assert client.post('/auth/admins', json={**new, 'email': 'third@example.com'}).status_code == 403

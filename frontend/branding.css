@@ -2512,3 +2512,14 @@ html body #utilityModal #capturerAssignmentsForm .dataset-assignments input[type
 html body #utilityModal #capturerAssignmentsForm .primary-btn { min-height:34px!important; padding:7px 12px!important; border-radius:7px!important; font-size:12px!important; }
 html body #utilityModal #capturerAssignmentsStatus { margin:0 0 0 8px!important; font-size:12px!important; }
 html body .app-shell footer a, html body .app-shell footer a:visited { color:inherit!important; text-decoration:none!important; }
+/* Give every navigation row the same icon column and label alignment. */
+html body .sidebar nav a {
+  display: flex !important;
+  align-items: center !important;
+  gap: 14px !important;
+}
+html body .sidebar nav a > .ui-icon {
+  width: 17px !important;
+  height: 17px !important;
+  flex: 0 0 17px !important;
+}

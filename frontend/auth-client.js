@@ -105,6 +105,49 @@ window.authReady = (async () => {
       link.href = '#data-capturers';
       link.innerHTML = '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="3"/><path d="M6.5 19v-1.5a5.5 5.5 0 0 1 11 0V19M4 5v14M2 7h4M2 12h4M2 17h4"/></svg><span>Data capturers</span>';
       const navigation = document.querySelector('.sidebar nav');
+      const adminsLink = document.createElement('a');
+      adminsLink.id = 'administratorsNav';
+      adminsLink.href = '#administrators';
+      adminsLink.innerHTML = '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m12 3 8 3v5c0 5-4 8-8 10-4-2-8-5-8-10V6l8-3Z"/><path d="m8 12 3 3 5-6"/></svg><span>Administrators</span>';
+      navigation.append(adminsLink);
+      adminsLink.onclick = async event => {
+        event.preventDefault();
+        const modal = document.querySelector('#utilityModal');
+        const body = document.querySelector('#utilityBody');
+        modal.classList.remove('capturer-management-modal');
+        document.body.classList.remove('capturer-management-view');
+        document.querySelector('#utilityTitle').textContent = 'Administrators';
+        document.querySelector('#utilityLabel').textContent = 'USER MANAGEMENT';
+        body.innerHTML = '<p>Loading administrators…</p>';
+        modal.classList.remove('hidden');
+        try {
+          const response = await fetch('/auth/users');
+          if (!response.ok) throw new Error('Could not load administrators.');
+          const admins = (await response.json()).filter(item => item.role === 'admin');
+          const esc = value => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+          body.innerHTML = `<ul>${admins.map(item => `<li><b>${esc(item.display_name)}</b> — ${esc(item.email)}</li>`).join('')}</ul><h3>Add administrator</h3><p>Administrators have full access to datasets and account management.</p><form id="adminCreateForm" class="dataset-builder"><label>Full name<input name="display_name" required minlength="2" maxlength="100" autocomplete="name"></label><label>Email address<input name="email" type="email" required maxlength="254" autocomplete="email"></label><label>Password<input name="password" type="password" required minlength="14" maxlength="256" autocomplete="new-password"><small>At least 14 characters</small></label><button class="primary-btn" type="submit">Create administrator</button><p role="status" id="adminCreateStatus"></p></form>`;
+          const form = body.querySelector('#adminCreateForm');
+          form.onsubmit = async submitEvent => {
+            submitEvent.preventDefault();
+            if (!form.reportValidity()) return;
+            const button = form.querySelector('button');
+            const status = form.querySelector('#adminCreateStatus');
+            button.disabled = true;
+            status.textContent = 'Creating administrator…';
+            try {
+              const result = await fetch('/auth/admins', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(Object.fromEntries(new FormData(form)))});
+              const data = await result.json();
+              if (!result.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Could not create administrator.');
+              form.reset();
+              const item = document.createElement('li');
+              item.textContent = `${data.display_name} — ${data.email}`;
+              body.querySelector('ul').append(item);
+              status.textContent = 'Administrator created. They can now sign in.';
+            } catch (error) { status.textContent = error.message; }
+            finally { button.disabled = false; }
+          };
+        } catch (error) { body.textContent = error.message; }
+      };
       navigation.append(link);
       const keepLast = new MutationObserver(() => {
         if (navigation.lastElementChild !== link) navigation.append(link);
