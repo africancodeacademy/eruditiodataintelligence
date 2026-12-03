@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 import asyncio
+from collections import Counter
 from contextlib import asynccontextmanager
 import hashlib
 import io
@@ -573,6 +574,41 @@ def clean_record(item):
         item["income_band"] = "More than R20,833 per month" if "more" in item["income_band"].lower() else "Zero to R20,833 per month"
     return item
 
+def insert_import_records(conn, import_id: str, items: list[dict]) -> list[dict]:
+    """Insert bounded batches and return skipped duplicates in source order."""
+    duplicates = []
+    start = 0
+    while start < len(items):
+        fields = list(items[start])
+        cols = ["import_id"] + fields
+        # Stay below Postgres's parameter limit and older SQLite's 999 limit.
+        parameter_limit = 60000 if is_postgres(conn) else 900
+        limit = max(1, min(250, parameter_limit // len(cols)))
+        end = start + 1
+        while end < min(start + limit, len(items)) and list(items[end]) == fields:
+            end += 1
+        batch = items[start:end]
+        quoted_cols = ",".join(f'"{col}"' for col in cols)
+        placeholders = "(" + ",".join("?" for _ in cols) + ")"
+        values = [value for item in batch for value in [import_id, *(item[field] for field in fields)]]
+        inserted = conn.execute(
+            f"INSERT INTO records ({quoted_cols}) VALUES "
+            + ",".join(placeholders for _ in batch)
+            + " ON CONFLICT DO NOTHING RETURNING raw_json",
+            values,
+        ).fetchall()
+        # RETURNING reports only inserted rows; a multiset also handles identical rows.
+        remaining = Counter(row[0] for row in inserted)
+        for item in batch:
+            raw = item["raw_json"]
+            if remaining[raw]:
+                remaining[raw] -= 1
+            else:
+                duplicates.append(item)
+        start = end
+    return duplicates
+
+
 def process_import(import_id: str, payload: bytes, filename: str, dataset_id: str = "default", mapping: dict[str, str] | None = None):
     try:
         set_import_progress(import_id, "reading")
@@ -654,16 +690,9 @@ def process_import(import_id: str, payload: bytes, filename: str, dataset_id: st
                 conn.execute("DELETE FROM records WHERE import_id=?", (previous["id"],))
                 conn.execute("DELETE FROM errors WHERE import_id=?", (previous["id"],))
                 conn.execute("DELETE FROM imports WHERE id=?", (previous["id"],))
-            for item in valid:
-                cols = ["import_id"] + list(item.keys())
-                vals = [import_id] + list(item.values())
-                quoted_cols = ",".join(f'"{col}"' for col in cols)
-                inserted = conn.execute(f"INSERT INTO records ({quoted_cols}) VALUES ({','.join('?' for _ in vals)}) ON CONFLICT DO NOTHING", vals)
-                if not inserted.rowcount:
-                    errors.append({"import_id": import_id, "row_number": 0, "field": "id_number", "message": "Duplicate record already exists", "raw_json": json.dumps(item)})
-            for item in rejected:
-                cols = ["import_id"] + list(item.keys()); vals = [import_id] + list(item.values()); quoted_cols = ",".join(f'"{col}"' for col in cols)
-                conn.execute(f"INSERT OR IGNORE INTO records ({quoted_cols}) VALUES ({','.join('?' for _ in vals)})", vals)
+            for item in insert_import_records(conn, import_id, valid):
+                errors.append({"import_id": import_id, "row_number": 0, "field": "id_number", "message": "Duplicate record already exists", "raw_json": json.dumps(item)})
+            insert_import_records(conn, import_id, rejected)
             conn.executemany("INSERT INTO errors (import_id,row_number,field,message,raw_json) VALUES (:import_id,:row_number,:field,:message,:raw_json)", errors)
             stored_valid = conn.execute("SELECT COUNT(*) FROM records WHERE import_id=? AND COALESCE(validation_status,'validated')='validated'", (import_id,)).fetchone()[0]
             stored_rejected = conn.execute("SELECT COUNT(*) FROM records WHERE import_id=? AND validation_status='rejected'", (import_id,)).fetchone()[0]
