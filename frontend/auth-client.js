@@ -261,13 +261,33 @@ window.authReady = (async () => {
         document.querySelector('#utilityTitle').textContent = 'Data capturer dashboard';
         body.innerHTML = '<p>Loading users and datasets…</p>'; modal.classList.remove('hidden');
         try {
-          const [dashboardResponse, datasetsResponse] = await Promise.all([fetch('/auth/capture-dashboard'), fetch('/api/datasets')]);
+          const [dashboardResponse, datasetsResponse] = await Promise.all([fetch('/auth/capture-dashboard', {cache:'no-store'}), fetch('/api/datasets', {cache:'no-store'})]);
+          if (!dashboardResponse.ok || !datasetsResponse.ok) throw new Error('Could not load current users and datasets.');
           const capturers = await dashboardResponse.json(), datasets = await datasetsResponse.json();
           const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
           const date = value => value ? new Date(value).toLocaleString('en-ZA', {dateStyle:'medium', timeStyle:'short'}) : 'No records yet';
           body.innerHTML = `<div class="capturer-dashboard-toolbar"><label>Search data capturers<input id="capturerDashboardSearch" type="search" placeholder="Search any field"></label><span id="capturerDashboardCount">${capturers.length.toLocaleString()} data capturer${capturers.length===1?'':'s'} · ${capturers.reduce((sum,item)=>sum+Number(item.total_records||0),0).toLocaleString()} records</span><button type="button" class="secondary-btn" id="showCapturerCreate">+ Add data capturer</button></div><form id="capturerCreateForm" class="capturer-create" autocomplete="off" hidden><label>Full name<input name="display_name" required minlength="2" autocomplete="off"></label><label>Email address<input name="email" type="email" required autocomplete="off"></label><label>Temporary password<input name="password" type="password" required minlength="14" autocomplete="new-password"><small>At least 14 characters</small></label><fieldset class="dataset-assignments"><legend>Assigned datasets</legend><div>${datasets.map(item => `<label><input type="checkbox" name="assigned_dataset_ids" value="${esc(item.id)}"> ${esc(item.name)}</label>`).join('')}</div></fieldset><button class="primary-btn" type="submit">Create data capturer</button><button class="secondary-btn" type="button" id="cancelCapturerCreate">Cancel</button><p id="capturerCreateStatus" role="status"></p></form><section class="capturer-dashboard"><div class="capturer-dashboard-table"><table><thead><tr><th>DATA CAPTURER</th><th>ASSIGNED DATASETS</th><th>TOTAL RECORDS</th><th>DRAFTS</th><th>SUBMITTED</th><th>LAST CAPTURE</th><th>ACTIONS</th></tr></thead><tbody>${capturers.map(item=>`<tr data-capturer-row data-search="${esc([item.display_name,item.email,item.dataset_name,item.total_records,item.draft_records,item.submitted_records].join(' ').toLowerCase())}"><td><b>${esc(item.display_name)}</b><small>${esc(item.email)}</small></td><td>${esc(item.dataset_name||'Not assigned')}</td><td>${Number(item.total_records||0).toLocaleString()}</td><td>${Number(item.draft_records||0).toLocaleString()}</td><td>${Number(item.submitted_records||0).toLocaleString()}</td><td>${esc(date(item.last_capture_at))}</td><td><button type="button" class="secondary-btn" data-edit-capturer="${item.id}">Manage datasets</button><button type="button" class="secondary-btn" data-view-capturer="${item.id}">View records</button></td></tr>`).join('')||'<tr><td colspan="7">No data capturers created yet.</td></tr>'}</tbody></table></div></section>`;
           const createForm = document.querySelector('#capturerCreateForm');
-          document.querySelector('#showCapturerCreate').onclick = () => { createForm.hidden = false; document.querySelector('#showCapturerCreate').hidden = true; createForm.elements.display_name.focus(); };
+          document.querySelector('#showCapturerCreate').onclick = async event => {
+            const button = event.currentTarget;
+            button.disabled = true;
+            try {
+              const response = await fetch('/api/datasets', {cache:'no-store'});
+              if (!response.ok) throw new Error('Could not load available datasets. Try again.');
+              const available = await response.json();
+              datasets.splice(0, datasets.length, ...available);
+              createForm.querySelector('.dataset-assignments > div').innerHTML = available.map(item => `<label><input type="checkbox" name="assigned_dataset_ids" value="${esc(item.id)}"> ${esc(item.name)}</label>`).join('') || '<p>No datasets available. Create a dataset first.</p>';
+              createForm.querySelector('button[type="submit"]').disabled = !available.length;
+              createForm.hidden = false;
+              button.hidden = true;
+              createForm.elements.display_name.focus();
+            } catch (error) {
+              createForm.hidden = false;
+              createForm.querySelector('.dataset-assignments > div').replaceChildren();
+              createForm.querySelector('button[type="submit"]').disabled = true;
+              createForm.querySelector('#capturerCreateStatus').textContent = error.message;
+            } finally { button.disabled = false; }
+          };
           document.querySelector('#cancelCapturerCreate').onclick = () => { createForm.hidden = true; document.querySelector('#showCapturerCreate').hidden = false; };
           document.querySelector('#capturerDashboardSearch').oninput = searchEvent => {
             const term = searchEvent.target.value.trim().toLowerCase(); let visible = 0;
