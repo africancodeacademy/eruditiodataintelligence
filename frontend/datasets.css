@@ -85,6 +85,8 @@
   display: block;
   width: 19px;
   height: 19px;
+  animation: none !important;
+  transform: none !important;
 }
 
 #refreshDatasetBtn:hover,

@@ -1,5 +1,5 @@
 body.performance-open:not(.assistant-open) .content > :not(#performance):not(.dataset-picker):not(#datasetStatus){display:none!important}
-html body.performance-open .content > .dataset-picker{margin-bottom:28px!important;justify-content:flex-start;position:static;flex-wrap:wrap}
+html body.performance-open .content > .dataset-picker{margin-bottom:28px!important;justify-content:flex-start;position:static;flex-wrap:nowrap}
 .perf-detail>div{min-width:0}
 .perf-detail>.perf-region-heading{grid-column:1/-1;margin:0}
 #performance>.perf-heading h1,#performance>.perf-heading .section-label,#performance>.perf-heading p,#performance>#perfStatus,#performance>.perf-kpis .perf-metric span,#performance>.perf-kpis .perf-metric strong,#performance>.perf-kpis .perf-metric small{color:#000}
