@@ -1,7 +1,7 @@
-@import url("https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap");
+@import url("/fonts.css");
 
 :root {
-  --font-body: "Inter", -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  --font-body: "Inter", -apple-system, "Segoe UI", Roboto, Inter, sans-serif;
   --font-display: var(--font-body);
 }
 
@@ -38,3 +38,11 @@ body {
 :root .editor-grid select {
   font-family: var(--font-body);
 }
+
+/* Inter provides regular and bold weights without external font requests. */
+html body, html body * { font-family: Inter, Arial, sans-serif !important; }
+html body { font-weight: 400; }
+html body :is(h1, h2, h3, h4, h5, h6, strong, b) { font-weight: 600; }
+html body :is(button, .primary-btn, .secondary-btn, .text-link) { font-weight: 400 !important; }
+
+html body :is(.info-lead, .welcome p, .assistant-context, .perf-note) { font-weight: 300; }

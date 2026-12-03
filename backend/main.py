@@ -134,8 +134,8 @@ async def security_headers(request, call_next):
     storage_origin = object_storage.browser_upload_origin() if object_storage.ENABLED else ""
     connect_sources = "'self'" + (f" {storage_origin}" if storage_origin else "")
     response.headers["Content-Security-Policy"] = (
-        "default-src 'self'; frame-src 'self' blob:; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
-        f"font-src 'self' https://fonts.gstatic.com; script-src 'self' 'unsafe-inline'; connect-src {connect_sources}"
+        "default-src 'self'; frame-src 'self' blob:; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; "
+        f"font-src 'self'; script-src 'self' 'unsafe-inline'; connect-src {connect_sources}"
     )
     if os.getenv("APP_ENV") == "production":
         response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"

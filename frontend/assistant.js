@@ -847,7 +847,7 @@
     reportWindow.document.title = title;
     reportWindow.document.body.append(heading, body);
     const style = reportWindow.document.createElement('style');
-    style.textContent = `body{max-width:980px;margin:40px auto;padding:0 28px;font:15px/1.65 Arial,sans-serif;color:#101828}.print-meta{padding-bottom:14px;border-bottom:1px solid #d0d5dd;color:#667085;font-size:12px}h1{margin:24px 0 20px;font-size:30px;line-height:1.2;letter-spacing:-.02em}h2{margin:28px 0 10px;padding-bottom:7px;border-bottom:1px solid #eaecf0;font-size:20px;line-height:1.3}h3{margin:20px 0 8px;font-size:16px;line-height:1.35}p{margin:0 0 12px}ul,ol{margin:8px 0 18px;padding-left:24px}li{margin:5px 0}code{padding:2px 5px;background:#f2f4f7;border-radius:4px}${chartStyles}${summaryStyles}@media print{body{margin:0 auto}.print-meta{margin-top:0}h1,h2,h3{break-after:avoid}li,p{orphans:3;widows:3}}`;
+    style.textContent = `body{max-width:980px;margin:40px auto;padding:0 28px;font:15px/1.65 Inter,sans-serif;color:#101828}.print-meta{padding-bottom:14px;border-bottom:1px solid #d0d5dd;color:#667085;font-size:12px}h1{margin:24px 0 20px;font-size:30px;line-height:1.2;letter-spacing:-.02em}h2{margin:28px 0 10px;padding-bottom:7px;border-bottom:1px solid #eaecf0;font-size:20px;line-height:1.3}h3{margin:20px 0 8px;font-size:16px;line-height:1.35}p{margin:0 0 12px}ul,ol{margin:8px 0 18px;padding-left:24px}li{margin:5px 0}code{padding:2px 5px;background:#f2f4f7;border-radius:4px}${chartStyles}${summaryStyles}@media print{body{margin:0 auto}.print-meta{margin-top:0}h1,h2,h3{break-after:avoid}li,p{orphans:3;widows:3}}`;
     reportWindow.document.head.append(style);
     reportWindow.focus();
     setTimeout(() => reportWindow.print(), 250);

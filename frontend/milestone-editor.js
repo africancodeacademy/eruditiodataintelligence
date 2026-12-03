@@ -30,7 +30,7 @@
       bar.append(svgNode('stop',{offset:'0%','stop-color':index?'#bf600f':'#19735d'}),svgNode('stop',{offset:'8%','stop-color':index?'#ff9f43':'#51b79b'}),svgNode('stop',{offset:'18%','stop-color':index?'#ff801a':'#299c7e'}),svgNode('stop',{offset:'100%','stop-color':index?'#ed7616':'#258f75'}));defs.append(bar);
     });
     svg.append(defs,svgNode('rect',{width:w,height:h,fill:'url(#'+id+'-bg)'}));
-    svg.append(svgNode('text',{x:w/2,y:23,fill:'#e5e5e5','text-anchor':'middle','font-family':'Calibri,Arial,sans-serif','font-size':18},model.title));
+    svg.append(svgNode('text',{x:w/2,y:23,fill:'#e5e5e5','text-anchor':'middle','font-family':'Calibri,Inter,sans-serif','font-size':18},model.title));
     const all=model.series.flatMap(series=>series.values).filter(value=>value !== null && Number.isFinite(Number(value))).map(Number);
     const left=34,right=w-10,top=40,bottom=h-(model.grouped?48:24);
     const high=Math.max(1,...all),low=Math.min(0,...all);
@@ -43,7 +43,7 @@
     for(let value=min;value<=max+step*.01;value+=step){
       const py=y(value);
       svg.append(svgNode('line',{x1:left,y1:py,x2:right,y2:py,stroke:'#94999b','stroke-opacity':'.25','stroke-width':'.6'}));
-      svg.append(svgNode('text',{x:left-7,y:py+3,fill:'#d9dcde','text-anchor':'end','font-family':'Calibri,Arial,sans-serif','font-size':9},Number(value.toFixed(2)).toLocaleString()+(model.percent?'%':'')));
+      svg.append(svgNode('text',{x:left-7,y:py+3,fill:'#d9dcde','text-anchor':'end','font-family':'Calibri,Inter,sans-serif','font-size':9},Number(value.toFixed(2)).toLocaleString()+(model.percent?'%':'')));
     }
     svg.append(svgNode('line',{x1:left,y1:y(0),x2:right,y2:y(0),stroke:'#b7babc','stroke-width':'.7'}));
     const slot=(right-left)/Math.max(1,model.categories.length);
@@ -59,9 +59,9 @@
         const value=Number(raw),py=y(value),zero=y(0);
         if(!Number.isFinite(value))return;
         const bar=svgNode('rect',{x,y:Math.min(py,zero),width:Math.max(1,barWidth-1),height:Math.abs(zero-py),fill:model.grouped?colors[seriesIndex%colors.length]:'url(#'+id+'-'+(index===model.categories.length-1 && model.categories.length>1?'orange':'green')+')',stroke:model.grouped?'none':'#ffffff25','stroke-width':'.7'});
-        svg.append(bar,svgNode('text',{x:x+barWidth/2,y:value>=0?py-7:py+11,fill:'#e2e2e2','text-anchor':'middle','font-size':model.grouped?7:9,'font-family':'Calibri,Arial,sans-serif'},(model.percent?value.toFixed(2)+'%':value.toLocaleString())));
+        svg.append(bar,svgNode('text',{x:x+barWidth/2,y:value>=0?py-7:py+11,fill:'#e2e2e2','text-anchor':'middle','font-size':model.grouped?7:9,'font-family':'Calibri,Inter,sans-serif'},(model.percent?value.toFixed(2)+'%':value.toLocaleString())));
       });
-      const label=svgNode('text',{x:left+index*slot+slot/2,y:bottom+13,fill:'#e4e4e4','text-anchor':'middle','font-size':Math.min(9,model.categories.length>6?7.5:9),'font-family':'Calibri,Arial,sans-serif'});
+      const label=svgNode('text',{x:left+index*slot+slot/2,y:bottom+13,fill:'#e4e4e4','text-anchor':'middle','font-size':Math.min(9,model.categories.length>6?7.5:9),'font-family':'Calibri,Inter,sans-serif'});
       const words=String(category).split(' ');
       if(String(category).length>12 && words.length>1){
         const middle=Math.ceil(words.length/2);
@@ -73,7 +73,7 @@
       const legendSlot=(right-left)/Math.max(1,model.series.length);
       model.series.forEach((series,index)=>{
         const x=left+index*legendSlot;
-        svg.append(svgNode('rect',{x,y:h-13,width:6,height:6,fill:colors[index%colors.length]}),svgNode('text',{x:x+9,y:h-7,fill:'#ddd','font-size':8,'font-family':'Calibri,Arial,sans-serif'},series.name));
+        svg.append(svgNode('rect',{x,y:h-13,width:6,height:6,fill:colors[index%colors.length]}),svgNode('text',{x:x+9,y:h-7,fill:'#ddd','font-size':8,'font-family':'Calibri,Inter,sans-serif'},series.name));
       });
     }
     figure.querySelector('.chart-svg').replaceChildren(svg);

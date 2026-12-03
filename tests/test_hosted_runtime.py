@@ -1,6 +1,9 @@
 import os
+import asyncio
 import unittest
 from unittest.mock import patch
+from starlette.requests import Request
+from starlette.responses import Response
 
 os.environ["ERUDITIO_TESTING"] = "1"
 
@@ -8,6 +11,19 @@ from backend import main
 
 
 class HostedRuntimeTests(unittest.TestCase):
+    def test_security_policy_blocks_external_fonts_and_stylesheets(self):
+        async def call_next(request):
+            return Response()
+
+        response = asyncio.run(main.security_headers(
+            Request({"type": "http", "path": "/login.html", "headers": []}), call_next
+        ))
+        policy = response.headers["Content-Security-Policy"]
+        self.assertIn("font-src 'self';", policy)
+        self.assertIn("style-src 'self' 'unsafe-inline';", policy)
+        self.assertNotIn("googleapis.com", policy)
+        self.assertNotIn("gstatic.com", policy)
+
     def test_application_rejects_local_runtime_even_with_database_url(self):
         with patch.object(main, "IS_TESTING", False), \
                 patch.object(main, "IS_VERCEL", False), \

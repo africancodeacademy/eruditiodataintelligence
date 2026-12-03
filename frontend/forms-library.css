@@ -263,7 +263,7 @@
 .bubomi-page .bubomi-choice:checked::after {
   display: block;
   content: "X";
-  font: 700 15px/1 Arial, sans-serif;
+  font: 700 15px/1 Inter, sans-serif;
   text-align: center;
   position: absolute;
   top: 50%;
