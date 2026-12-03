@@ -45,11 +45,24 @@
   picker.after(status);
   const readJSON = async (url, options) => {
     const response = await fetch(url, options);
-    if (!response.ok) {
-      const error = await response.json();
-      throw Error(typeof error.detail === 'string' ? error.detail : `Request failed (${response.status})`);
+    const body = await response.text();
+    let result;
+    try {
+      result = body ? JSON.parse(body) : null;
+    } catch {
+      const endpoint = new URL(url, location.origin).pathname;
+      const detail = body.trim().slice(0, 200);
+      if (!response.ok) {
+        throw Error(`${endpoint} failed (${response.status})${detail ? `: ${detail}` : ''}`);
+      }
+      throw Error(`${endpoint} returned an invalid response (${response.status})`);
     }
-    return response.json();
+    if (!response.ok) {
+      const detail = typeof result?.detail === 'string' ? result.detail : '';
+      const endpoint = new URL(url, location.origin).pathname;
+      throw Error(`${endpoint} failed (${response.status})${detail ? `: ${detail}` : ''}`);
+    }
+    return result;
   };
   window.selectedDataset = () => selected;
   window.datasetName = () => datasets.find(dataset => dataset.id === selected)?.name || '';
