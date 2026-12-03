@@ -1072,6 +1072,46 @@ def imports(dataset_id: str = "default", request: Request = None):
     capturer_dataset(request, dataset_id)
     with db() as conn: return [dict(r) for r in conn.execute("SELECT * FROM imports WHERE dataset_id=? ORDER BY created_at DESC", (dataset_id,))]
 
+@app.delete("/api/imports/history")
+def clear_import_history(dataset_id: str = "default", request: Request = None):
+    require_dataset(dataset_id)
+    user = capturer_dataset(request, dataset_id)
+    if user.get("role") == "data_capturer":
+        raise HTTPException(403, "Administrator access required")
+
+    terminal_statuses = ("completed", "failed", "cancelled")
+    with db() as conn:
+        rows = conn.execute(
+            "SELECT id,storage_path,source_deleted_at FROM imports "
+            "WHERE dataset_id=? AND status IN (?,?,?)",
+            (dataset_id, *terminal_statuses),
+        ).fetchall()
+
+    if object_storage.ENABLED:
+        for row in rows:
+            if row["storage_path"] and not row["source_deleted_at"]:
+                try:
+                    object_storage.delete(row["storage_path"])
+                except RuntimeError as exc:
+                    raise HTTPException(502, "Could not remove temporary workbooks; import history was not cleared") from exc
+
+    with DB_LOCK, db() as conn:
+        conn.execute(
+            "UPDATE records SET import_id=NULL WHERE import_id IN "
+            "(SELECT id FROM imports WHERE dataset_id=? AND status IN (?,?,?))",
+            (dataset_id, *terminal_statuses),
+        )
+        conn.execute(
+            "DELETE FROM errors WHERE import_id IN "
+            "(SELECT id FROM imports WHERE dataset_id=? AND status IN (?,?,?))",
+            (dataset_id, *terminal_statuses),
+        )
+        result = conn.execute(
+            "DELETE FROM imports WHERE dataset_id=? AND status IN (?,?,?)",
+            (dataset_id, *terminal_statuses),
+        )
+    return {"status": "cleared", "deleted_imports": result.rowcount}
+
 @app.delete("/api/imports/current")
 def delete_current_import(dataset_id: str = "default"):
     require_dataset(dataset_id)

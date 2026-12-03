@@ -106,6 +106,47 @@ class DatasetTests(unittest.TestCase):
         self.assertEqual(row["extra_notes"], "Retained")
         self.assertEqual(row["learner_name"], "Test Learner")
 
+    def test_clear_import_history_preserves_records_and_active_imports(self):
+        completed = self.upload("default")
+        other_dataset_import = self.upload(self.other)
+        with main.db() as conn:
+            conn.execute(
+                "INSERT INTO imports(id,filename,file_hash,status,created_at,dataset_id) "
+                "VALUES (?,?,?,?,?,?)",
+                ("failed-history", "failed.xlsx", "failed-history-hash", "failed",
+                 "2026-01-02T00:00:00+00:00", "default"),
+            )
+            conn.execute(
+                "INSERT INTO imports(id,filename,file_hash,status,created_at,dataset_id) "
+                "VALUES (?,?,?,?,?,?)",
+                ("active-history", "active.xlsx", "active-history-hash", "processing",
+                 "2026-01-03T00:00:00+00:00", "default"),
+            )
+            conn.executemany(
+                "INSERT INTO errors(import_id,row_number,field,message) VALUES (?,?,?,?)",
+                [(completed["id"], 2, "province", "Invalid province"),
+                 ("failed-history", 3, "session_date", "Invalid date")],
+            )
+
+        with patch.object(main.object_storage, "ENABLED", False):
+            result = main.clear_import_history(dataset_id="default", request=None)
+
+        self.assertEqual(result, {"status": "cleared", "deleted_imports": 2})
+        records = self.rows("default")
+        self.assertEqual(len(records), 1)
+        self.assertIsNone(records[0]["import_id"])
+        self.assertEqual([item["id"] for item in main.imports("default")], ["active-history"])
+        self.assertEqual(main.errors(dataset_id="default"), [])
+        self.assertEqual([item["id"] for item in main.imports(self.other)], [other_dataset_import["id"]])
+
+    def test_clear_import_history_is_admin_only(self):
+        self.upload("default")
+        with patch.object(main, "request_user", return_value={"role": "data_capturer"}):
+            with self.assertRaises(HTTPException) as error:
+                main.clear_import_history(dataset_id="default", request=None)
+        self.assertEqual(error.exception.status_code, 403)
+        self.assertEqual(len(main.imports("default")), 1)
+
     def test_no_cross_dataset_reads_writes_or_import_actions(self):
         response = self.upload("default")
         row_id = self.rows("default")[0]["id"]
