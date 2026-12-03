@@ -14,7 +14,7 @@
   nav.href = '#performance';
   nav.innerHTML = '<svg class="ui-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="4" y="12" width="2" height="8" rx=".5"/><rect x="11" y="4" width="2" height="16" rx=".5"/><rect x="18" y="8" width="2" height="12" rx=".5"/></svg> Performance';
   document.querySelector('.sidebar nav').append(nav);
-  const style = document.createElement('link'); style.rel='stylesheet'; style.href='/performance.css?v=20261203-loading-state-2'; document.head.append(style);
+  const style = document.createElement('link'); style.rel='stylesheet'; style.href='/performance.css?v=20261203-static-loading-1'; document.head.append(style);
   const cognitiveStyle = document.createElement('link'); cognitiveStyle.rel='stylesheet'; cognitiveStyle.href='/cognitive-gain.css?v=20261202-2'; document.head.append(cognitiveStyle);
   let current, live, editing = false, requestVersion = 0, snapshot = false, contextVersion = 0, editorSession = 0;
   let cognitiveStats = window.dashboardStats?.dataset_id ? window.dashboardStats : null;
