@@ -2611,3 +2611,19 @@ html body .action-loading::after {
   html body :is(button, .primary-btn, .secondary-btn, .profile) { transition: none; }
   html body .action-loading::after { animation: none; }
 }
+
+/* Lighter surfaces and outlines in data capturer management. */
+html body #utilityModal .capturer-create,
+html body #utilityModal .capturer-dashboard-table th {
+  background: #fcfcfd !important;
+}
+html body #utilityModal .capturer-create,
+html body #utilityModal .capturer-create .dataset-assignments,
+html body #utilityModal .capturer-dashboard-table,
+html body #utilityModal .capturer-dashboard-table :is(th, td) {
+  border-color: #eef0f3 !important;
+}
+html body #utilityModal .capturer-create :is(input:not([type="checkbox"]), select),
+html body #utilityModal #capturerDashboardSearch {
+  border-color: #e4e7ec !important;
+}

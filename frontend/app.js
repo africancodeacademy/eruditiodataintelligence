@@ -138,6 +138,11 @@ async function load(){
     if(window.authReady)await window.authReady;
     await datasetReady;
     const id=selectedDataset();
+    if(!id){
+      stats({records:0});imports([]);window.rows=[];records([]);renderQuality({});
+      $('#datasetStatus').textContent='No datasets available. Create a dataset to begin.';
+      return;
+    }
     if(version!==dashboardLoadVersion)return;
     window.showDatasetLoading?.(0);
     let completed=0;

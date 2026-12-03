@@ -317,7 +317,10 @@ class DatasetTests(unittest.TestCase):
             self.assertEqual(self.rows("default"), [])
             self.assertEqual(main.imports("default"), [])
             self.assertEqual(len(self.rows(self.other)), 1)
-            self.assertEqual(len(main.datasets()), 2)
+            self.assertEqual([item['id'] for item in main.datasets()], [self.other])
+            # The unused seeded dataset is hidden, not deleted from storage.
+            with main.db() as conn:
+                self.assertIsNotNone(conn.execute("SELECT id FROM datasets WHERE id='default'").fetchone())
         finally:
             main.CANCEL_FLAGS.pop(first["id"], None)
 

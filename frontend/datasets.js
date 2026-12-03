@@ -107,7 +107,8 @@
       : datasets;
     selector.replaceChildren(...available.map(dataset => new Option(dataset.name, dataset.id)));
     selector.value = selected;
-    selector.disabled = user?.role === 'data_capturer' && available.length < 2;
+    selector.disabled = !available.length || (user?.role === 'data_capturer' && available.length < 2);
+    if (!available.length) selector.replaceChildren(new Option('No datasets available', ''));
     picker.hidden = user?.role === 'data_capturer' && available.length < 2;
     document.querySelector('.breadcrumbs strong').textContent = window.datasetName();
     workspace.querySelector('b').textContent = window.datasetName();
@@ -130,7 +131,7 @@
       ? window.authUser.assigned_dataset_ids || [window.authUser.assigned_dataset_id].filter(Boolean)
       : [];
     const saved = localStorage.getItem('eruditio.dataset');
-    selected = assignedIds.includes(saved) ? saved : assignedIds[0] || (items.some(item => item.id === saved) ? saved : 'default');
+    selected = assignedIds.includes(saved) ? saved : assignedIds[0] || (items.some(item => item.id === saved) ? saved : items[0]?.id || '');
     renderSelector();
   }).catch(error => {
     console.error('Could not load datasets', error);

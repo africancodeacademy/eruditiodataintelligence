@@ -435,7 +435,13 @@ def datasets(request: Request = None):
             return [dict(row) for row in conn.execute(
                 f"SELECT * FROM datasets WHERE id IN ({','.join('?' for _ in assigned)}) ORDER BY created_at,id", assigned
             )]
-        return [dict(row) for row in conn.execute("SELECT * FROM datasets ORDER BY created_at,id")]
+        return [dict(row) for row in conn.execute(
+            "SELECT d.* FROM datasets d WHERE NOT (d.id='default' AND d.name='Financial Education Trainning' "
+            "AND NOT EXISTS (SELECT 1 FROM records r WHERE r.dataset_id=d.id) "
+            "AND NOT EXISTS (SELECT 1 FROM imports i WHERE i.dataset_id=d.id) "
+            "AND NOT EXISTS (SELECT 1 FROM user_datasets u WHERE u.dataset_id=d.id) "
+            "AND NOT EXISTS (SELECT 1 FROM users u WHERE u.assigned_dataset_id=d.id)) ORDER BY d.created_at,d.id"
+        )]
 
 @app.post("/api/datasets", status_code=201)
 def create_dataset(payload: DatasetCreate):

@@ -77,6 +77,22 @@
         return `<g><rect class="report-column-bar" x="${centre-barWidth/2}" y="${y(value)}" width="${barWidth}" height="${bottom-y(value)}" fill="${index%2 ? '#218f73' : '#ebd0ac'}"><title>${escapeText(item.label)}: ${escapeText(valueLabel(value))}${scale ? '' : ' ('+(value/total*100).toFixed(1)+'%)'}</title></rect><text class="report-column-total" x="${centre}" y="${y(value)-9}" text-anchor="middle">${escapeText(valueLabel(value))}</text><text class="report-column-axis-label" x="${centre}" y="265" text-anchor="middle">${short.map((line,i)=>`<tspan x="${centre}" dy="${i ? 14 : 0}">${escapeText(line)}</tspan>`).join('')}</text>${scale ? '' : `<text class="report-column-share" x="${centre}" y="317" text-anchor="middle">${(value/total*100).toFixed(1)}%</text>`}</g>`;
       }).join('')}</svg><p class="report-chart-note">${scale ? 'Scores use a 0–100% scale.' : 'Totals appear above bars; percentages show each category’s share.'}</p></figure>`;
   };
+  const cognitiveGainVisual = (stats = {}) => {
+    const gain = stats.cognitive_gain || {};
+    if (!gain.paired_records || gain.gain_percentage_points == null) return '<p>Cognitive gain is unavailable: no valid paired assessment scores.</p>';
+    const bars = [
+      ['Paired pre-assessment', gain.pre_average_percent, '%'],
+      ['Paired post-assessment', gain.post_average_percent, '%'],
+      ['Cognitive gain', gain.gain_percentage_points, ' pp'],
+    ];
+    const floor = Math.min(0, Number(gain.gain_percentage_points));
+    const y = value => 32 + (100 - value) / (100 - floor) * 190;
+    const baseline = y(0);
+    return `<figure class="report-chart"><figcaption>Paired assessment scores and cognitive gain</figcaption><svg class="report-column-svg" viewBox="0 0 600 290" role="img" aria-label="Cognitive gain from ${Number(gain.paired_records).toLocaleString()} paired records"><path class="report-column-axis" d="M30 ${baseline}H580"/>${bars.map(([label, value, unit], i) => {
+      const x = 70 + i * 180;
+      return `<rect x="${x}" y="${Math.min(y(value), baseline)}" width="90" height="${Math.max(1, Math.abs(y(value)-baseline))}" fill="${i === 2 ? '#f58220' : '#218f73'}"/><text x="${x+45}" y="${value < 0 ? y(value)+17 : y(value)-8}" text-anchor="middle">${Number(value).toFixed(2)}${unit}</text><text x="${x+45}" y="260" text-anchor="middle" font-size="12">${label}</text>`;
+    }).join('')}</svg><p class="report-chart-note">${Number(gain.paired_records).toLocaleString()} paired records. Scores are percentages; cognitive gain is post minus pre in percentage points (pp).</p></figure>`;
+  };
   const reportCharts = (title, stats = {}) => {
     const status = [
       { label: 'Validated / unflagged', value: Number(stats.valid_records) || 0 },
@@ -101,6 +117,7 @@
     } else if (title === 'Assessment outcomes report') {
       const measures = Object.values(stats.assessment_aggregates || {}).map(item => ({ label: item.label, value: item.average_percent }));
       charts.push(reportChart('Average assessment scores', measures, value => `${value.toFixed(2)}%`, 100));
+      charts.push(cognitiveGainVisual(stats));
     } else if (title === 'Executive summary') {
       charts.push(reportChart('Stored record validation', status));
       charts.push(reportChart('Records by province', (stats.province_counts || []).map(item => ({ label: item.category, value: item.count }))));
@@ -520,6 +537,17 @@
     const body = document.createElement('div');
     body.className = 'assistant-message-body';
     body.innerHTML = renderMarkdown(text, role === 'assistant');
+    if (report?.title === 'Assessment outcomes report') {
+      const gain = report.stats?.cognitive_gain || {};
+      const tables = [...body.querySelectorAll('table')];
+      const assessmentTable = tables.find(table => /pre.assessment/i.test(table.textContent) && /post.assessment/i.test(table.textContent));
+      if (assessmentTable) {
+        [...assessmentTable.querySelectorAll('tbody tr')].filter(row => /cognitive gain/i.test(row.cells[0]?.textContent || '')).forEach(row => row.remove());
+        const row = (assessmentTable.tBodies[0] || assessmentTable.createTBody()).insertRow();
+        const values = ['Cognitive gain (paired scores)', Number(gain.paired_records || 0).toLocaleString(), gain.gain_percentage_points == null ? 'Unavailable' : `${Number(gain.gain_percentage_points).toFixed(2)} pp`];
+        values.forEach(value => { row.insertCell().textContent = value; });
+      }
+    }
     const table = summary || (report && ['Programme data analysis report', 'Executive summary'].includes(report.title) ? report : null);
     const visuals = `${table ? summaryTable(table.stats, table.datasetName) : ''}${report ? reportCharts(report.title, report.stats) : summary ? reportCharts('Data summary', summary.stats) : ''}`;
     if (visuals) body.insertAdjacentHTML('beforeend', visuals);
