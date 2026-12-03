@@ -2580,3 +2580,10 @@ html body #accountSettingsForm .profile-actions button { width: auto; min-height
 html body.assistant-open #eruditioNavigation #sidebarAddRecord {
   display: none !important;
 }
+
+#exportBtn { transition: background-color .18s ease, box-shadow .18s ease, transform .18s ease; }
+#exportBtn:not(:disabled):active { transform: scale(.96); background: #edf5f1; box-shadow: 0 0 0 3px #176b5314; }
+#exportBtn[aria-busy="true"] { display: inline-flex; align-items: center; gap: 8px; cursor: wait; opacity: .8; }
+#exportBtn[aria-busy="true"]::before { content: ''; width: 12px; height: 12px; border: 2px solid #d0d5dd; border-top-color: #176b53; border-radius: 50%; animation: export-spin .8s linear infinite; }
+@keyframes export-spin { to { transform: rotate(360deg); } }
+@media(prefers-reduced-motion: reduce) { #exportBtn { transition: none; } #exportBtn[aria-busy="true"]::before { animation: none; } }

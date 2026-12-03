@@ -222,13 +222,34 @@ const recordsChartResize=new ResizeObserver(entries=>{
 recordsChartResize.observe(document.querySelector('.chart'));
 
 // Keep exports in the same workbook contract as imports.
-document.querySelector('#exportBtn')?.addEventListener('click', event=>{
+document.querySelector('#exportBtn')?.addEventListener('click', async event=>{
   event.stopImmediatePropagation();
   if(!(window.rows||[]).length)return;
-  const link=document.createElement('a');
-  link.href='/api/records.xlsx?dataset_id='+encodeURIComponent(selectedDataset());
-  link.download='eruditio-records.xlsx';
-  link.click();
+  const button=event.currentTarget;
+  if(button.disabled)return;
+  button.disabled=true;
+  button.setAttribute('aria-busy','true');
+  button.textContent='Preparing…';
+  let downloadUrl;
+  try{
+    const response=await fetch('/api/records.xlsx?dataset_id='+encodeURIComponent(selectedDataset()));
+    if(!response.ok)throw new Error('Could not prepare the Excel download. Please try again.');
+    const workbook=await response.blob();
+    downloadUrl=URL.createObjectURL(workbook);
+    const link=document.createElement('a');
+    link.href=downloadUrl;
+    link.download='eruditio-records.xlsx';
+    document.body.append(link);
+    link.click();
+    link.remove();
+  }catch(error){
+    openUtility('Download unavailable',`<p>${escapeRecordValue(error.message)}</p>`,'EXPORT');
+  }finally{
+    button.disabled=false;
+    button.removeAttribute('aria-busy');
+    button.textContent='Excel ↓';
+    if(downloadUrl)setTimeout(()=>URL.revokeObjectURL(downloadUrl),60000);
+  }
 }, true);
 const requestedFieldStyle=document.createElement('style');
 requestedFieldStyle.textContent='#records th:nth-child(2),#records td:nth-child(2),#records th:nth-child(5),#records td:nth-child(5){display:none}';
