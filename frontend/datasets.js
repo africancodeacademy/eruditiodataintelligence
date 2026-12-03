@@ -244,7 +244,7 @@
     document.getElementById('importModal').classList.add('hidden');
     createDatasetFlow();
   };
-  importCard.insertAdjacentHTML('beforeend', '<form id="datasetImportForm" novalidate><label class="import-dataset-choice">Import into dataset<select id="importDataset" aria-label="Import destination"></select></label><label id="newDatasetLabel" hidden>New dataset name<input id="newDatasetName" maxlength="120" placeholder="e.g. Financial Education 2026"></label><p>Choose an Excel workbook, review its column mapping, and import it. The temporary source file is deleted after processing.</p><div id="columnMapping"></div><p id="datasetImportError" role="alert"></p><button id="submitDatasetImport" class="primary-btn" type="submit" disabled>Import workbook</button></form>');
+  importCard.insertAdjacentHTML('beforeend', '<form id="datasetImportForm" novalidate><label class="import-dataset-choice">Import into dataset<select id="importDataset" aria-label="Import destination"></select></label><label id="newDatasetLabel" hidden>New dataset name<input id="newDatasetName" maxlength="120" placeholder="e.g. Financial Education 2026"></label><p>Choose an Excel workbook, review its column mapping, and import it. The temporary source file is deleted after processing.</p><p>AI can suggest mappings or troubleshoot errors using column headers and error details only. It never receives workbook rows and cannot guarantee an upload will succeed.</p><div id="columnMapping"></div><p id="datasetImportError" role="alert"></p><button id="submitDatasetImport" class="primary-btn" type="submit" disabled>Import workbook</button></form>');
   const importDatasetChoice = document.querySelector('.import-dataset-choice');
   deleteDatasetButton.className = 'icon-btn danger';
   deleteDatasetButton.setAttribute('aria-label','Delete selected dataset');
@@ -254,13 +254,15 @@
   const progressDialog = document.createElement('dialog');
   progressDialog.className = 'import-progress-dialog';
   progressDialog.setAttribute('aria-labelledby', 'importProgressTitle');
-  progressDialog.innerHTML = '<h2 id="importProgressTitle">Import progress</h2><p class="import-progress-file"></p><p class="import-progress-status" role="status" aria-live="polite"></p><progress class="import-progress-bar" max="100" aria-label="Rows checked"></progress><p class="import-progress-detail"></p><div class="import-progress-actions"><button type="button" class="import-progress-retry" hidden>Check again</button><button type="button" class="import-progress-close">Continue in background</button></div>';
+  progressDialog.innerHTML = '<h2 id="importProgressTitle">Import progress</h2><p class="import-progress-file"></p><p class="import-progress-status" role="status" aria-live="polite"></p><progress class="import-progress-bar" max="100" aria-label="Rows checked"></progress><p class="import-progress-detail"></p><p class="import-progress-ai-result" role="status" aria-live="polite"></p><div class="import-progress-actions"><button type="button" class="import-progress-ai" hidden>Ask AI for help</button><button type="button" class="import-progress-retry" hidden>Check again</button><button type="button" class="import-progress-close">Continue in background</button></div>';
   document.body.append(progressDialog);
   const progressStatus = progressDialog.querySelector('.import-progress-status');
   const progressBar = progressDialog.querySelector('.import-progress-bar');
   const progressDetail = progressDialog.querySelector('.import-progress-detail');
   const progressClose = progressDialog.querySelector('.import-progress-close');
   const progressRetry = progressDialog.querySelector('.import-progress-retry');
+  const progressAiButton = progressDialog.querySelector('.import-progress-ai');
+  const progressAiResult = progressDialog.querySelector('.import-progress-ai-result');
   let progressVersion = 0;
   let progressTimer;
   const setProgress = (message, detail = '', percent = null) => {
@@ -286,6 +288,8 @@
       const result = await window.datasetRequest(`/api/imports/${encodeURIComponent(id)}`, undefined, datasetId);
       if (version !== progressVersion) return;
       progressRetry.hidden = true;
+      progressAiButton.hidden = true;
+      progressAiResult.textContent = '';
       if (result.status === 'completed') {
         setProgress('Import complete', `${result.valid_rows.toLocaleString()} valid rows; ${result.rejected_rows.toLocaleString()} rejected or duplicate rows.`, 100);
         progressClose.textContent = 'Close';
@@ -295,6 +299,7 @@
       if (result.status === 'failed' || result.status === 'cancelled') {
         setProgress(result.status === 'failed' ? 'Import failed' : 'Import cancelled', result.error || (result.status === 'failed' ? 'No error details were provided.' : 'The import was stopped.'));
         progressClose.textContent = 'Close';
+        if (result.status === 'failed') offerAiImportHelp('processing', result.error || 'Import processing failed.', preview?.columns || []);
         if (window.selectedDataset() === datasetId) await window.load();
         return;
       }
@@ -325,6 +330,7 @@
       console.error('Could not check import progress', error);
       setProgress('Could not check import progress', `${error.message}. The import may still be running.`);
       progressRetry.hidden = false;
+      offerAiImportHelp('processing', error, preview?.columns || []);
       progressTimer = setTimeout(() => monitorImport(id, datasetId, version), 3000);
     }
   };
@@ -333,6 +339,83 @@
   const errorBox = document.getElementById('datasetImportError');
   const submit = document.getElementById('submitDatasetImport');
   const maxImportSize = 15 * 1024 * 1024;
+  const aiHelpButton = document.createElement('button');
+  aiHelpButton.type = 'button';
+  aiHelpButton.className = 'secondary-btn import-ai-help';
+  aiHelpButton.hidden = true;
+  const aiHelpResult = document.createElement('p');
+  aiHelpResult.className = 'import-ai-help-result';
+  aiHelpResult.setAttribute('role', 'status');
+  aiHelpResult.setAttribute('aria-live', 'polite');
+  errorBox.after(aiHelpButton, aiHelpResult);
+  let aiHelpContext = null;
+  const classifyImportError = (stage, error) => {
+    const message = String(error?.message || error || '').toLowerCase();
+    const status = Number(message.match(/\((?:http )?(\d{3})\)/i)?.[1]) || null;
+    let category = 'other';
+    if (/nosuchkey|object not found/.test(message)) category = 'storage_missing';
+    else if (status === 413 || /15 mib|size limit|too large/.test(message)) category = 'file_size';
+    else if ([401, 403].includes(status) || /signature|permission|unauthori[sz]ed/.test(message)) category = 'authorization';
+    else if (/network|fetch|connection|timed out|interrupted/.test(message)) category = 'network_error';
+    else if (/workbook|excel|xlsx/.test(message)) category = 'invalid_workbook';
+    else if (/mapping|column/.test(message)) category = 'invalid_mapping';
+    else if (status >= 500) category = 'server_error';
+    else if (/storage|supabase/.test(message)) category = 'storage_error';
+    return {category, status};
+  };
+  const offerAiImportHelp = (stage, error = null, headers = []) => {
+    const diagnostic = error ? classifyImportError(stage, error) : {category: 'none', status: null};
+    aiHelpContext = {
+      stage,
+      headers: headers.slice(0, 100),
+      error_category: diagnostic.category,
+      http_status: diagnostic.status
+    };
+    const allowed = window.authUser?.role !== 'data_capturer';
+    aiHelpButton.hidden = !allowed;
+    progressAiButton.hidden = !allowed || stage !== 'processing';
+    aiHelpButton.textContent = stage === 'mapping' ? 'Suggest column mappings with AI' : 'Ask AI for upload help';
+    aiHelpResult.textContent = '';
+    progressAiResult.textContent = '';
+  };
+  const requestAiImportHelp = async target => {
+    if (!aiHelpContext) return;
+    const context = aiHelpContext;
+    target.disabled = true;
+    const resultBox = target === progressAiButton ? progressAiResult : aiHelpResult;
+    resultBox.textContent = 'Getting upload guidance…';
+    try {
+      const datasetId = uploadJob?.datasetId || (destination.value !== '__new__' ? destination.value : selected);
+      const result = await window.datasetRequest('/api/ai/import-help', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(context)
+      }, datasetId);
+      if (context.stage === 'mapping' && target === aiHelpButton) {
+        const selects = [...document.querySelectorAll('#columnMapping select')];
+        const usedFields = new Set(selects.map(select => select.value).filter(Boolean));
+        let applied = 0;
+        for (const select of selects) {
+          const suggestion = result.mapping?.[select.dataset.source];
+          if (!select.value && suggestion && !usedFields.has(suggestion)) {
+            select.value = suggestion;
+            usedFields.add(suggestion);
+            applied++;
+          }
+        }
+        validateMappings();
+        resultBox.textContent = `${result.advice} ${applied ? `Applied ${applied} suggestion${applied === 1 ? '' : 's'} to empty fields; review them before importing.` : 'No new suggestions were applied. Review the mappings before importing.'}`;
+      } else {
+        resultBox.textContent = result.advice;
+      }
+    } catch (error) {
+      resultBox.textContent = error.message || 'Could not get AI upload guidance.';
+    } finally {
+      target.disabled = false;
+    }
+  };
+  aiHelpButton.addEventListener('click', () => requestAiImportHelp(aiHelpButton));
+  progressAiButton.addEventListener('click', () => requestAiImportHelp(progressAiButton));
   const digestFile = async input => {
     if (!crypto.subtle) throw new Error('Secure workbook uploads require HTTPS in the browser.');
     const digest = await crypto.subtle.digest('SHA-256', await input.arrayBuffer());
@@ -494,6 +577,11 @@
     document.getElementById('newDatasetName').value = '';
     errorBox.textContent = '';
     submit.disabled = true;
+    aiHelpContext = null;
+    aiHelpButton.hidden = true;
+    progressAiButton.hidden = true;
+    aiHelpResult.textContent = '';
+    progressAiResult.textContent = '';
     document.getElementById('progress').classList.add('hidden');
     destination.replaceChildren(...datasets.map(dataset => new Option(dataset.name, dataset.id)), new Option('Create a new dataset', '__new__'));
     destination.value = selected;
@@ -510,14 +598,19 @@
     preview = null;
     submit.disabled = true;
     errorBox.textContent = '';
+    aiHelpContext = null;
+    aiHelpButton.hidden = true;
+    aiHelpResult.textContent = '';
     document.getElementById('columnMapping').replaceChildren();
     if (!file) return;
     uploadJob = null;
     if (file.size > maxImportSize) {
       errorBox.textContent = 'Workbook exceeds the 15 MiB upload limit.';
+      offerAiImportHelp('upload', new Error(errorBox.textContent));
       return;
     }
     errorBox.textContent = 'Checking upload method…';
+    let stage = 'upload';
     try {
       const capabilities = await readJSON('/api/imports/capabilities');
       let result;
@@ -547,16 +640,19 @@
         });
         uploadJob.tusStateKey = tusStateKey;
         document.getElementById('progressStatus').textContent = 'Reading workbook headers from temporary storage…';
+        stage = 'preview';
         result = await window.datasetRequest(`/api/imports/${encodeURIComponent(init.id)}/preview`, {method: 'POST'}, datasetId);
       } else {
         const body = new FormData();
         body.append('file', file);
         errorBox.textContent = 'Reading workbook headers…';
+        stage = 'preview';
         result = await readJSON('/api/imports/preview', {method: 'POST', body});
       }
       if (version !== previewVersion) return;
       preview = result;
       errorBox.textContent = '';
+      offerAiImportHelp('mapping', null, result.columns);
       const container = document.getElementById('columnMapping');
       const heading = document.createElement('h3');
       heading.textContent = `Column mapping — ${file.name}`;
@@ -579,6 +675,7 @@
       if (version !== previewVersion) return;
       console.error('Could not preview workbook', error);
       errorBox.textContent = error.message;
+      offerAiImportHelp(stage, error, preview?.columns || []);
     }
   };
   document.getElementById('columnMapping').addEventListener('change', () => {
@@ -606,6 +703,8 @@
     const version = ++progressVersion;
     progressDialog.querySelector('.import-progress-file').textContent = file.name;
     progressRetry.hidden = true;
+    progressAiButton.hidden = true;
+    progressAiResult.textContent = '';
     progressClose.textContent = 'Continue in background';
     setProgress(uploadJob ? 'Starting import' : 'Uploading workbook', uploadJob ? 'The workbook is already in temporary Supabase Storage.' : 'Preparing the import.');
     if (!progressDialog.open) progressDialog.showModal();
@@ -642,6 +741,7 @@
       errorBox.textContent = error.message;
       setProgress('Import could not start', error.message);
       progressClose.textContent = 'Close';
+      offerAiImportHelp('processing', error, preview?.columns || []);
     } finally {
       busy = false;
       submit.disabled = !preview;

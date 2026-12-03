@@ -62,6 +62,22 @@
   display: none;
 }
 
+.import-ai-help {
+  margin: 8px 0 0;
+}
+
+.import-ai-help-result,
+.import-progress-ai-result {
+  color: #475467;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.import-ai-help-result:empty,
+.import-progress-ai-result:empty {
+  display: none;
+}
+
 #datasetImportForm label {
   display: block;
   margin: 12px 0;
