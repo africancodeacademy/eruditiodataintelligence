@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en-ZA">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Project scope, application feature inventory, and editable costing worksheet.">
+  <title>Project Scope &amp; Costing | Eruditio Data Intelligence</title>
+  <link rel="preload" href="/assets/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/costing.css?v=20261203-costing-1">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/">ERUDITIO <span>DATA INTELLIGENCE</span></a>
+    <div class="topbar-actions screen-only">
+      <button class="button button-secondary" id="exportCsv" type="button">Export CSV</button>
+      <button class="button button-primary" id="printPage" type="button">Print / Save PDF</button>
+    </div>
+  </header>
+
+  <main class="page-shell">
+    <section class="page-heading" aria-labelledby="pageTitle">
+      <p class="eyebrow">PROJECT SCOPE</p>
+      <h1 id="pageTitle">Work breakdown &amp; costing</h1>
+      <p class="intro">A detailed record of delivered work and application capabilities. Enter your own hours and rate to calculate a cost; no time or price is pre-filled.</p>
+    </section>
+
+    <section class="estimate-panel" aria-label="Costing inputs">
+      <div class="estimate-intro">
+        <h2>Estimate inputs</h2>
+        <p>Values are calculated in this browser and are not saved or sent to a server.</p>
+      </div>
+      <div class="estimate-controls">
+        <label class="field">
+          <span>Hourly rate</span>
+          <input id="hourlyRate" type="number" min="0" step="0.01" inputmode="decimal" placeholder="Enter rate">
+        </label>
+        <label class="field">
+          <span>Currency</span>
+          <select id="currency">
+            <option value="ZAR" selected>ZAR</option>
+            <option value="USD">USD</option>
+            <option value="EUR">EUR</option>
+            <option value="GBP">GBP</option>
+          </select>
+        </label>
+        <div class="summary-metric">
+          <span>Hours entered</span>
+          <strong id="hoursTotal">—</strong>
+        </div>
+        <div class="summary-metric summary-total">
+          <span>Estimated total</span>
+          <strong id="costTotal">—</strong>
+        </div>
+      </div>
+      <div class="estimate-footer">
+        <p>Some detailed items expand broader work packages. Cost either the parent package or its sub-items, not both.</p>
+        <button class="text-button screen-only" id="clearInputs" type="button">Clear entered values</button>
+      </div>
+    </section>
+
+    <section class="scope-section" aria-labelledby="scopeTitle">
+      <div class="section-heading">
+        <div>
+          <p class="eyebrow">DELIVERABLES</p>
+          <h2 id="scopeTitle">80 costing line items</h2>
+        </div>
+        <label class="search-field screen-only">
+          <span class="visually-hidden">Filter line items</span>
+          <input id="filterItems" type="search" placeholder="Filter line items">
+        </label>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col" class="number-cell">#</th>
+              <th scope="col">Line item</th>
+              <th scope="col">Scope</th>
+              <th scope="col" class="hours-cell">Hours</th>
+              <th scope="col" class="amount-cell">Line amount</th>
+            </tr>
+          </thead>
+          <tbody id="lineItems"></tbody>
+        </table>
+      </div>
+      <p class="table-note">Hours and costs are intentionally blank until entered. The totals update as you complete the worksheet.</p>
+    </section>
+
+    <section class="features-section" aria-labelledby="featuresTitle">
+      <div class="section-heading">
+        <div>
+          <p class="eyebrow">APPLICATION INVENTORY</p>
+          <h2 id="featuresTitle">Application features</h2>
+          <p class="section-intro">The capabilities below describe the application as delivered. Availability can depend on deployment configuration.</p>
+        </div>
+      </div>
+      <div class="feature-grid" id="featureGroups"></div>
+    </section>
+
+    <footer class="page-footer">
+      <span>Eruditio Data Intelligence</span>
+      <span>Scope worksheet · Hours and rates are user-supplied</span>
+    </footer>
+  </main>
+
+  <script src="/costing.js?v=20261203-costing-1" defer></script>
+</body>
+</html>
