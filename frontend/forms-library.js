@@ -1,5 +1,5 @@
 (() => {
-  const registerCss = document.createElement('link'); registerCss.rel = 'stylesheet'; registerCss.href = '/register-library.css?v=20261109-4'; document.head.append(registerCss);
+  const registerCss = document.createElement('link'); registerCss.rel = 'stylesheet'; registerCss.href = '/register-library.css?v=20261203-compact-selects-1'; document.head.append(registerCss);
   const registerScript = document.createElement('script'); registerScript.src = '/register-library.js?v=20261130-5'; document.body.append(registerScript);
   const nav = document.querySelector('.sidebar nav');
   const actions = document.querySelector('.topbar .top-actions');
