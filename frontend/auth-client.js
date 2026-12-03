@@ -170,9 +170,12 @@ window.authReady = (async () => {
         signOutButton.type = 'button';
         signOutButton.className = 'secondary-btn';
         signOutButton.textContent = 'Sign out';
-        signOutButton.style.marginTop = '20px';
         signOutButton.onclick = async () => { await fetch('/auth/logout', {method:'POST'}); window.location.replace('/login'); };
-        body.append(signOutButton);
+        const profileActions = document.createElement('div');
+        profileActions.className = 'profile-actions';
+        const saveAccount = form.querySelector('button[type="submit"]');
+        saveAccount.before(profileActions);
+        profileActions.append(signOutButton, saveAccount);
         form.elements.display_name.value = window.authUser.display_name;
         form.elements.email.value = window.authUser.email;
         modal.classList.remove('hidden');
@@ -183,7 +186,7 @@ window.authReady = (async () => {
           if (values.new_password !== values.confirm_password) { status.textContent = 'New passwords do not match.'; return; }
           delete values.confirm_password;
           if (!values.new_password) delete values.new_password;
-          const button = form.querySelector('button');
+          const button = form.querySelector('button[type="submit"]');
           button.disabled = true;
           status.textContent = 'Saving changes…';
           try {
