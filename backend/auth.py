@@ -111,7 +111,8 @@ def initialize(conn: sqlite3.Connection) -> None:
             CREATE TABLE IF NOT EXISTS users (
               id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT NOT NULL COLLATE NOCASE UNIQUE,
               password_hash TEXT NOT NULL, display_name TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'admin',
-              active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, last_login_at TEXT
+              active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, last_login_at TEXT,
+              is_superuser INTEGER NOT NULL DEFAULT 0
             );
             CREATE TABLE IF NOT EXISTS auth_sessions (
               token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires_at TEXT NOT NULL,
@@ -124,6 +125,17 @@ def initialize(conn: sqlite3.Connection) -> None:
             conn.execute("ALTER TABLE users ADD COLUMN assigned_dataset_id TEXT")
         if "profile_image" not in user_columns:
             conn.execute("ALTER TABLE users ADD COLUMN profile_image TEXT")
+        if "is_superuser" not in user_columns:
+            conn.execute("ALTER TABLE users ADD COLUMN is_superuser INTEGER NOT NULL DEFAULT 0")
+        conn.executescript("""
+            CREATE TRIGGER IF NOT EXISTS protect_superuser_from_delete
+            BEFORE DELETE ON users
+            FOR EACH ROW
+            WHEN OLD.is_superuser = 1
+            BEGIN
+              SELECT RAISE(ABORT, 'The superuser account cannot be deleted');
+            END;
+        """)
         conn.executescript("""
             CREATE TABLE IF NOT EXISTS user_datasets (
               user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -136,9 +148,17 @@ def initialize(conn: sqlite3.Connection) -> None:
     password = os.getenv("ADMIN_PASSWORD", "")
     if email and password and not conn.execute("SELECT id FROM users WHERE email=?", (email,)).fetchone():
         conn.execute(
-            "INSERT INTO users(email,password_hash,display_name,role,created_at) VALUES (?,?,?,?,?)",
+            "INSERT INTO users(email,password_hash,display_name,role,created_at,is_superuser) VALUES (?,?,?,?,?,TRUE)",
             (email, _hash_password(password), os.getenv("ADMIN_NAME", "Administrator").strip() or "Administrator", "admin", _utcnow().isoformat()),
         )
+    if not conn.execute("SELECT 1 FROM users WHERE is_superuser=TRUE LIMIT 1").fetchone():
+        if email:
+            conn.execute("UPDATE users SET is_superuser=TRUE WHERE lower(email)=? AND role='admin'", (email,))
+        if not conn.execute("SELECT 1 FROM users WHERE is_superuser=TRUE LIMIT 1").fetchone():
+            conn.execute(
+                "UPDATE users SET is_superuser=TRUE WHERE id=("
+                "SELECT id FROM users WHERE role='admin' ORDER BY id LIMIT 1)"
+            )
 
 
 def production_config_errors() -> list[str]:
@@ -165,19 +185,20 @@ def register(app, db: Callable[[], sqlite3.Connection], frontend_dir) -> None:
 
     def current_user(request: Request):
         if not auth_enabled:
-            return {"id": 0, "email": "local@eruditio", "display_name": "Local user", "role": "admin"}
+            return {"id": 0, "email": "local@eruditio", "display_name": "Local user", "role": "admin", "is_superuser": False}
         token = request.cookies.get(SESSION_COOKIE)
         if not token:
             return None
         with db() as conn:
             row = conn.execute(
-                "SELECT u.id,u.email,u.display_name,u.role,u.assigned_dataset_id FROM auth_sessions s JOIN users u ON u.id=s.user_id "
+                "SELECT u.id,u.email,u.display_name,u.role,u.assigned_dataset_id,u.is_superuser FROM auth_sessions s JOIN users u ON u.id=s.user_id "
                 "WHERE s.token_hash=? AND s.expires_at>? AND u.active=TRUE",
                 (_token_hash(token), _utcnow().isoformat()),
             ).fetchone()
             if not row:
                 return None
             result = dict(row)
+            result["is_superuser"] = bool(result["is_superuser"])
             result["assigned_dataset_ids"] = [item[0] for item in conn.execute(
                 "SELECT dataset_id FROM user_datasets WHERE user_id=? ORDER BY dataset_id", (result["id"],)
             )]
@@ -249,7 +270,7 @@ def register(app, db: Callable[[], sqlite3.Connection], frontend_dir) -> None:
             if conn.execute("SELECT 1 FROM users LIMIT 1").fetchone():
                 raise HTTPException(409, "Initial setup is already complete")
             conn.execute(
-                "INSERT INTO users(email,password_hash,display_name,role,created_at) VALUES (?,?,?,?,?)",
+                "INSERT INTO users(email,password_hash,display_name,role,created_at,is_superuser) VALUES (?,?,?,?,?,TRUE)",
                 (payload.email.strip().lower(), _hash_password(payload.password), payload.display_name.strip(), "admin", _utcnow().isoformat()),
             )
         return {"status": "created"}
@@ -270,7 +291,7 @@ def register(app, db: Callable[[], sqlite3.Connection], frontend_dir) -> None:
             conn.execute("INSERT INTO auth_sessions(token_hash,user_id,expires_at,created_at) VALUES (?,?,?,?)", (_token_hash(token), row["id"], (now + timedelta(hours=SESSION_HOURS)).isoformat(), now.isoformat()))
             conn.execute("UPDATE users SET last_login_at=? WHERE id=?", (now.isoformat(), row["id"]))
         _clear_failures(key)
-        response = JSONResponse({"user": {"email": row["email"], "display_name": row["display_name"], "role": row["role"]}})
+        response = JSONResponse({"user": {"email": row["email"], "display_name": row["display_name"], "role": row["role"], "is_superuser": bool(row["is_superuser"])}})
         response.set_cookie(SESSION_COOKIE, token, max_age=SESSION_HOURS * 3600, httponly=True, secure=secure_cookie, samesite="strict", path="/")
         return response
 
@@ -345,9 +366,10 @@ def register(app, db: Callable[[], sqlite3.Connection], frontend_dir) -> None:
             raise HTTPException(403, "Administrator access required")
         with db() as conn:
             users = [dict(row) for row in conn.execute(
-                "SELECT id,email,display_name,role,active,assigned_dataset_id,created_at,last_login_at FROM users ORDER BY display_name,email"
+                "SELECT id,email,display_name,role,active,is_superuser,assigned_dataset_id,created_at,last_login_at FROM users ORDER BY display_name,email"
             )]
             for item in users:
+                item["is_superuser"] = bool(item["is_superuser"])
                 item["assigned_dataset_ids"] = [row[0] for row in conn.execute(
                     "SELECT dataset_id FROM user_datasets WHERE user_id=? ORDER BY dataset_id", (item["id"],)
                 )]

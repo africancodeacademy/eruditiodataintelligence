@@ -112,7 +112,7 @@ def main() -> int:
                             record = []
                             for column in columns:
                                 value = row[column]
-                                if table == "users" and column == "active" and value is not None:
+                                if table == "users" and column in {"active", "is_superuser"} and value is not None:
                                     value = bool(value)
                                 record.append(value)
                             values.append(tuple(record))

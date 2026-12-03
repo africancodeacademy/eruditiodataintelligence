@@ -2,6 +2,7 @@ import importlib
 import os
 import sqlite3
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -48,6 +49,60 @@ def test_setup_login_logout_flow(tmp_path, monkeypatch):
     assert client.get("/api/private").status_code == 200
     assert client.post("/auth/logout").status_code == 200
     assert client.get("/api/private").status_code == 401
+
+
+def test_initial_admin_is_protected_from_deletion(tmp_path, monkeypatch):
+    client = auth_client(tmp_path, monkeypatch)
+    account = {"display_name": "Super Admin", "email": "super@example.com", "password": "a-secure-test-password"}
+    assert client.post("/auth/setup", json=account).status_code == 201
+    assert client.post("/auth/login", json=account).status_code == 200
+    assert client.get("/auth/me").json()["user"]["is_superuser"] is True
+
+    other_admin = {
+        "display_name": "Other Admin",
+        "email": "other@example.com",
+        "password": "another-secure-password",
+    }
+    created = client.post("/auth/admins", json=other_admin)
+    assert created.status_code == 201
+    users = client.get("/auth/users").json()
+    assert next(user for user in users if user["email"] == "other@example.com")["is_superuser"] is False
+
+    with sqlite3.connect(tmp_path / "auth.db") as conn:
+        conn.execute("DELETE FROM users WHERE id=?", (created.json()["id"],))
+        with pytest.raises(sqlite3.IntegrityError, match="superuser account cannot be deleted"):
+            conn.execute("DELETE FROM users WHERE email=?", ("super@example.com",))
+
+
+def test_configured_admin_is_created_as_superuser(tmp_path, monkeypatch):
+    monkeypatch.setenv("ADMIN_EMAIL", "configured@example.com")
+    monkeypatch.setenv("ADMIN_PASSWORD", "configured-admin-password")
+    client = auth_client(tmp_path, monkeypatch)
+    credentials = {"email": "configured@example.com", "password": "configured-admin-password"}
+    assert client.post("/auth/login", json=credentials).status_code == 200
+    assert client.get("/auth/me").json()["user"]["is_superuser"] is True
+
+
+def test_initialize_protects_existing_first_admin(tmp_path, monkeypatch):
+    monkeypatch.delenv("ADMIN_EMAIL", raising=False)
+    monkeypatch.delenv("ADMIN_PASSWORD", raising=False)
+    database = tmp_path / "legacy-auth.db"
+    with sqlite3.connect(database) as conn:
+        conn.execute("CREATE TABLE datasets (id TEXT PRIMARY KEY, name TEXT NOT NULL)")
+        conn.execute(
+            "CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL, "
+            "display_name TEXT NOT NULL, role TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, "
+            "created_at TEXT NOT NULL, last_login_at TEXT)"
+        )
+        conn.execute(
+            "INSERT INTO users(id,email,password_hash,display_name,role,created_at) "
+            "VALUES (1,'first@example.com','hash','First Admin','admin','now')"
+        )
+        auth.initialize(conn)
+        row = conn.execute("SELECT is_superuser FROM users WHERE id=1").fetchone()
+        assert row[0] == 1
+        with pytest.raises(sqlite3.IntegrityError, match="superuser account cannot be deleted"):
+            conn.execute("DELETE FROM users WHERE id=1")
 
 
 def test_setup_requires_long_password(tmp_path, monkeypatch):

@@ -62,8 +62,10 @@ Required for production:
 | `CRON_SECRET` | Random bearer secret for the Vercel Cron import worker |
 | `APP_ENV` | `production` |
 | `AUTH_ENABLED` | `true` |
-| `ADMIN_EMAIL` | Email for the initial administrator account |
+| `ADMIN_EMAIL` | Email for the initial administrator and protected superuser account |
 | `ADMIN_PASSWORD` | Unique password of at least 14 characters |
+
+The first administrator created through initial setup is protected as the superuser. On startup, the configured `ADMIN_EMAIL` is protected if no superuser has already been marked; otherwise the oldest administrator is protected as the fallback. SQLite applies the protection during schema initialization. For Postgres, apply `supabase/migrations/20261203190000_protect_superuser_account.sql` before deploying; it adds the marker and a database trigger that rejects deletion of the protected account.
 
 The Postgres connection requires TLS; the adapter disables server-side prepared statements for transaction pooler compatibility. Vercel's `VERCEL_URL` is automatically added to the allowed hosts and origins. For a custom domain, add its hostname to `ALLOWED_HOSTS` and its `https://` origin to `ALLOWED_ORIGINS`. Set `COOKIE_SECURE=true` for HTTPS. `OPENAI_API_KEY` is optional. Keep all credentials in Vercel's encrypted environment variable settings or in a local ignored `.env` file.
 

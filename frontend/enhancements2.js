@@ -90,17 +90,112 @@
   const selectControls=[];
   const closeMenus=except=>selectControls.forEach(control=>{if(control!==except)control.close()});
   const enhanceSelect=select=>{
+    if(select.hidden||select.multiple||select.size>1||select.closest('.ui-select-shell'))return;
     const shell=document.createElement('span');shell.className='ui-select-shell';select.replaceWith(shell);shell.appendChild(select);select.classList.add('ui-select-native');select.tabIndex=-1;select.setAttribute('aria-hidden','true');
     const trigger=document.createElement('button');trigger.type='button';trigger.className='ui-select-trigger';trigger.id=`custom-${select.id||Math.random().toString(36).slice(2)}`;trigger.setAttribute('role','combobox');trigger.setAttribute('aria-haspopup','listbox');trigger.setAttribute('aria-expanded','false');
+    if(select.hasAttribute('aria-label'))trigger.setAttribute('aria-label',select.getAttribute('aria-label'));
     const value=document.createElement('span');value.className='ui-select-value';const chevron=document.createElement('span');chevron.className='ui-select-chevron';chevron.setAttribute('aria-hidden','true');trigger.append(value,chevron);shell.appendChild(trigger);
     const list=document.createElement('div');list.className='ui-select-menu';list.setAttribute('role','listbox');list.hidden=true;shell.appendChild(list);
-    const label=select.closest('label');if(label)label.htmlFor=trigger.id;
-    const control={select,shell,trigger,list,value,refresh(){const chosen=[...select.options].find(option=>option.value===select.value);value.textContent=chosen?.textContent||'Choose';list.replaceChildren();[...select.options].filter(option=>option.value!=='').forEach((option,index)=>{const item=document.createElement('button');item.type='button';item.className='ui-select-option';item.setAttribute('role','option');item.setAttribute('aria-selected',String(option.value===select.value));item.textContent=option.textContent;item.onclick=()=>{select.value=option.value;select.dispatchEvent(new Event('input',{bubbles:true}));select.dispatchEvent(new Event('change',{bubbles:true}));control.refresh();control.close();trigger.focus()};list.appendChild(item)});trigger.disabled=list.children.length===0},open(){closeMenus(control);const rect=trigger.getBoundingClientRect();shell.classList.toggle('opens-up',rect.bottom+Math.min(240,list.scrollHeight||240)>innerHeight&&rect.top>240);list.hidden=false;trigger.setAttribute('aria-expanded','true');shell.classList.add('is-open')},close(){list.hidden=true;trigger.setAttribute('aria-expanded','false');shell.classList.remove('is-open','opens-up')}};
-    control.refresh();trigger.onclick=()=>list.hidden?control.open():control.close();trigger.onkeydown=event=>{if(['ArrowDown','ArrowUp','Enter',' '].includes(event.key)){event.preventDefault();if(list.hidden)control.open();list.querySelector('.ui-select-option')?.focus()}else if(event.key==='Escape')control.close()};list.onkeydown=event=>{const options=[...list.querySelectorAll('.ui-select-option')],at=options.indexOf(document.activeElement);if(event.key==='Escape'){control.close();trigger.focus()}else if(event.key==='ArrowDown'||event.key==='ArrowUp'){event.preventDefault();options[Math.max(0,Math.min(options.length-1,at+(event.key==='ArrowDown'?1:-1)))]?.focus()}else if(event.key==='Home'){event.preventDefault();options[0]?.focus()}else if(event.key==='End'){event.preventDefault();options.at(-1)?.focus()}};select.addEventListener('change',()=>control.refresh());selectControls.push(control);
+    const label=select.closest('label');
+    if(label){
+      const labelCopy=label.cloneNode(true);
+      labelCopy.querySelector('.ui-select-shell')?.remove();
+      const labelText=labelCopy.textContent.replace(/\s+/g,' ').trim();
+      const otherControls=[...label.querySelectorAll('input,select,textarea,button')].filter(control=>control!==select&&!control.closest('.ui-select-shell'));
+      if(otherControls.length===0)label.htmlFor=trigger.id;
+      else if(labelText&&!trigger.hasAttribute('aria-label'))trigger.setAttribute('aria-label',labelText);
+    }
+    const listId=`${trigger.id}-options`;list.id=listId;trigger.setAttribute('aria-controls',listId);
+    const control={
+      select,shell,trigger,list,value,
+      refresh(){
+        const chosen=[...select.options].find(option=>option.value===select.value);
+        value.textContent=chosen?.textContent||'Choose';
+        list.replaceChildren();
+        [...select.options].forEach(option=>{
+          const item=document.createElement('button');
+          item.type='button';item.className='ui-select-option';item.setAttribute('role','option');
+          item.setAttribute('aria-selected',String(option.value===select.value));
+          item.textContent=option.textContent.trim()||'Choose';
+          item.disabled=option.disabled||option.parentElement?.disabled||false;
+          item.onclick=()=>{
+            select.value=option.value;
+            select.dispatchEvent(new Event('input',{bubbles:true}));
+            select.dispatchEvent(new Event('change',{bubbles:true}));
+            control.refresh();control.close();trigger.focus()
+          };
+          list.appendChild(item)
+        });
+        trigger.disabled=select.disabled||list.querySelectorAll('.ui-select-option:not(:disabled)').length===0
+      },
+      open(){
+        closeMenus(control);
+        const rect=trigger.getBoundingClientRect();
+        shell.classList.toggle('opens-up',rect.bottom+Math.min(240,list.scrollHeight||240)>innerHeight&&rect.top>240);
+        list.hidden=false;trigger.setAttribute('aria-expanded','true');shell.classList.add('is-open')
+      },
+      close(){list.hidden=true;trigger.setAttribute('aria-expanded','false');shell.classList.remove('is-open','opens-up')}
+    };
+    control.refresh();
+    trigger.onclick=()=>list.hidden?control.open():control.close();
+    trigger.onkeydown=event=>{
+      if(['ArrowDown','ArrowUp','Enter',' '].includes(event.key)){
+        event.preventDefault();
+        if(list.hidden)control.open();
+        list.querySelector('.ui-select-option:not(:disabled)')?.focus()
+      }else if(event.key==='Escape')control.close()
+    };
+    list.onkeydown=event=>{
+      const options=[...list.querySelectorAll('.ui-select-option:not(:disabled)')],at=options.indexOf(document.activeElement);
+      if(event.key==='Escape'){control.close();trigger.focus()}
+      else if(event.key==='ArrowDown'||event.key==='ArrowUp'){
+        event.preventDefault();options[Math.max(0,Math.min(options.length-1,at+(event.key==='ArrowDown'?1:-1)))]?.focus()
+      }else if(event.key==='Home'){event.preventDefault();options[0]?.focus()}
+      else if(event.key==='End'){event.preventDefault();options.at(-1)?.focus()}
+    };
+    select.addEventListener('change',()=>control.refresh());
+    select.form?.addEventListener('reset',()=>setTimeout(()=>control.refresh(),0));
+    selectControls.push(control);
   };
-  modal.querySelectorAll('#combinedForm select').forEach(enhanceSelect);
+  document.querySelectorAll('select').forEach(enhanceSelect);
   const decorateFacilitatorMenus=()=>selectControls.filter(control=>facilitatorSelects.includes(control.select)).forEach(control=>control.list.querySelectorAll('.ui-select-option').forEach(item=>{const name=item.textContent.trim();if(!savedFacilitators.some(saved=>saved.toLocaleLowerCase()===name.toLocaleLowerCase())||item.querySelector('.facilitator-option-remove'))return;const remove=document.createElement('span');remove.className='facilitator-option-remove';remove.textContent='×';remove.setAttribute('role','button');remove.setAttribute('tabindex','0');remove.setAttribute('aria-label',`Remove ${name} from facilitator options`);const removeEvent=event=>{event.preventDefault();event.stopPropagation();removeSavedFacilitator(name);control.trigger.focus()};remove.addEventListener('click',removeEvent);remove.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' '){removeEvent(event)}});item.append(remove)}));
   selectControls.filter(control=>facilitatorSelects.includes(control.select)).forEach(control=>{const refresh=control.refresh.bind(control);control.refresh=()=>{refresh();decorateFacilitatorMenus()}});
+  const controlForSelect=select=>selectControls.find(control=>control.select===select);
+  const refreshDropdown=select=>controlForSelect(select)?.refresh();
+  const dropdownObserver=new MutationObserver(records=>{
+    const addedSelects=new Set();
+    const changedSelects=new Set();
+    for(const record of records){
+      const owner=record.target instanceof Element?record.target.closest('select'):null;
+      if(owner)changedSelects.add(owner);
+      if(record.type!=='childList')continue;
+      for(const node of record.addedNodes){
+        if(!(node instanceof Element))continue;
+        if(node.matches('select'))addedSelects.add(node);
+        node.querySelectorAll('select').forEach(select=>addedSelects.add(select));
+      }
+    }
+    addedSelects.forEach(select=>{
+      if(!select.closest('.ui-select-shell'))enhanceSelect(select);
+      else changedSelects.add(select);
+    });
+    changedSelects.forEach(refreshDropdown);
+  });
+  dropdownObserver.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['disabled','selected','value']});
+  document.addEventListener('invalid',event=>{
+    const control=controlForSelect(event.target);
+    if(!control)return;
+    event.preventDefault();
+    control.trigger.setAttribute('aria-invalid','true');
+    control.trigger.focus();
+  },true);
+  document.addEventListener('change',event=>{
+    const control=controlForSelect(event.target);
+    if(control)control.trigger.removeAttribute('aria-invalid');
+  });
+  const dropdownUiStyle=document.createElement('style');
+  dropdownUiStyle.textContent='.ui-select-trigger:focus-visible{outline:none!important;box-shadow:none!important;border-color:#d0d5dd!important;background:#f9fafb!important}.ui-select-trigger[aria-invalid="true"]{border-color:#d92d20!important}.ui-select-option:hover,.ui-select-option:focus-visible{outline:none!important;border:0!important;background:#f2f4f7!important}.ui-select-option[aria-selected="true"]{background:#e9edf3!important;color:#344054!important}';
+  document.head.appendChild(dropdownUiStyle);
   modal.querySelectorAll('#combinedForm .g-scale').forEach(scale=>{const values=[...scale.querySelectorAll('input[type="radio"]')].map(input=>input.value);if(values.length===5&&values.every((value,index)=>value===String(index+1)))scale.classList.add('g-scale-five')});
   const combinedForm=modal.querySelector('#combinedForm');const radioWasChecked=new WeakMap();const radioForTarget=target=>target.closest('input[type="radio"]')||target.closest('label')?.querySelector('input[type="radio"]');combinedForm.addEventListener('pointerdown',event=>{const radio=radioForTarget(event.target);if(radio)radioWasChecked.set(radio,radio.checked)},true);combinedForm.addEventListener('keydown',event=>{const radio=radioForTarget(event.target);if(radio&&event.code==='Space')radioWasChecked.set(radio,radio.checked)},true);combinedForm.addEventListener('click',event=>{const radio=radioForTarget(event.target);if(radio&&radioWasChecked.get(radio)){event.preventDefault();setTimeout(()=>{radio.checked=false;radio.dispatchEvent(new Event('input',{bubbles:true}));radio.dispatchEvent(new Event('change',{bubbles:true}))},0)}if(radio)radioWasChecked.delete(radio)});
   document.addEventListener('click',event=>{if(!event.target.closest('.ui-select-shell'))closeMenus()});
