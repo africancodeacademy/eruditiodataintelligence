@@ -1884,21 +1884,46 @@ def check_id_numbers(dataset_id: str = "default"):
         })
     return result
 
-@app.post("/api/records/clean")
-def clean_existing_records(dataset_id: str = "default"):
+CLEAN_SPACE_FIELDS = ("learner_name", "facilitator_name", "venue", "municipality", "village_town", "province", "sector")
+CLEAN_CASE_FIELDS = ("gender", "urban_rural", "bank_account", "employment_status")
+
+
+def process_record_cleanup(dataset_id: str, preview: bool):
     require_dataset(dataset_id)
+    fields = CLEAN_SPACE_FIELDS + CLEAN_CASE_FIELDS
     with db() as conn:
-        rows = conn.execute("SELECT id, learner_name, facilitator_name, venue, municipality, village_town, province, sector, gender, urban_rural, bank_account, employment_status FROM records WHERE dataset_id=?", (dataset_id,)).fetchall()
+        rows = conn.execute("SELECT id," + ",".join(fields) + " FROM records WHERE dataset_id=?", (dataset_id,)).fetchall()
         changed = 0
+        counts = {field: 0 for field in fields}
+        examples = []
         for row in rows:
             values = dict(row)
-            for field in ("learner_name", "facilitator_name", "venue", "municipality", "village_town", "province", "sector"):
-                if values.get(field): values[field] = " ".join(values[field].split())
-            for field in ("gender", "urban_rural", "bank_account", "employment_status"):
-                if values.get(field): values[field] = values[field].title()
-            conn.execute("UPDATE records SET learner_name=?, facilitator_name=?, venue=?, municipality=?, village_town=?, province=?, sector=?, gender=?, urban_rural=?, bank_account=?, employment_status=? WHERE id=?", tuple(values.get(f) for f in ("learner_name", "facilitator_name", "venue", "municipality", "village_town", "province", "sector", "gender", "urban_rural", "bank_account", "employment_status")) + (values["id"],))
+            differences = []
+            for field in fields:
+                before = values.get(field)
+                after = (" ".join(before.split()) if field in CLEAN_SPACE_FIELDS else before.title()) if before else before
+                if before != after:
+                    values[field] = after
+                    counts[field] += 1
+                    differences.append({"field": field, "before": before, "after": after})
+            if not differences:
+                continue
             changed += 1
-    return {"status": "cleaned", "records_checked": changed}
+            if len(examples) < 10:
+                examples.append({"record_id": values["id"], "changes": differences})
+            if not preview:
+                conn.execute("UPDATE records SET " + ",".join(field + "=?" for field in fields) + " WHERE id=?", tuple(values.get(field) for field in fields) + (values["id"],))
+    return {"status": "preview" if preview else "cleaned", "records_checked": len(rows), "records_changed": changed, "fields": {field: count for field, count in counts.items() if count}, "examples": examples}
+
+
+@app.get("/api/records/clean-preview")
+def preview_record_cleanup(dataset_id: str = "default"):
+    return process_record_cleanup(dataset_id, preview=True)
+
+
+@app.post("/api/records/clean")
+def clean_existing_records(dataset_id: str = "default"):
+    return process_record_cleanup(dataset_id, preview=False)
 
 @app.get("/api/imports/{import_id}/errors.csv")
 def error_csv(import_id: str, dataset_id: str = "default"):

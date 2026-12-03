@@ -2627,3 +2627,22 @@ html body #utilityModal .capturer-create :is(input:not([type="checkbox"]), selec
 html body #utilityModal #capturerDashboardSearch {
   border-color: #e4e7ec !important;
 }
+
+/* Keep select indicators inside the field, including browser base-select mode. */
+html body #utilityModal select {
+  appearance: none;
+  padding-right: 30px !important;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='m3 4.5 3 3 3-3' fill='none' stroke='%2398a2b3' stroke-width='1.2'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-size: 12px 12px;
+  background-position: right 10px center;
+}
+html body #utilityModal select::picker-icon { display: none !important; }
+@supports (appearance: base-select) {
+  html body #utilityModal select { display: flex !important; align-items: center !important; }
+}
+html body #utilityModal .record-calendar select {
+  background-image: none !important;
+  padding: 4px 8px !important;
+}
+html body #utilityModal .record-calendar select::picker-icon { display: none !important; }

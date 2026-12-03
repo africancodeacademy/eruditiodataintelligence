@@ -89,16 +89,17 @@
     }
     wrapHandler(control, 'onclick', control);
     const href = control.getAttribute('href');
-    if (control.matches('a') && href && new URL(href, location.origin).pathname === '/api/template') {
+    const downloadPath = href ? new URL(href, location.origin).pathname : '';
+    if (control.matches('a') && ['/api/template', '/api/powerbi/records.csv'].includes(downloadPath)) {
       event.preventDefault(); event.stopImmediatePropagation();
       const download = async () => {
         let url;
         try {
           const response = await fetch(href);
-          if (!response.ok) throw new Error('Could not download the template. Please try again.');
+          if (!response.ok) throw new Error('Could not prepare the download. Please try again.');
           url = URL.createObjectURL(await response.blob());
           const link = document.createElement('a');
-          link.href = url; link.download = 'eruditio-template.xlsx';
+          link.href = url; link.download = downloadPath === '/api/powerbi/records.csv' ? 'eruditio-powerbi-records.csv' : 'eruditio-template.xlsx';
           document.body.append(link); link.click(); link.remove();
         } catch (error) {
           const message = document.createElement('p');

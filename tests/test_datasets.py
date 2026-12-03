@@ -21,6 +21,22 @@ from backend import main
 
 
 class DatasetTests(unittest.TestCase):
+    def test_cleanup_preview_does_not_write_until_applied(self):
+        self.upload(self.other)
+        with main.db() as conn:
+            conn.execute("UPDATE records SET learner_name='  Test   Learner  ',gender='female' WHERE dataset_id=?", (self.other,))
+        preview = main.preview_record_cleanup(self.other)
+        self.assertEqual(preview['records_changed'], 1)
+        self.assertEqual(preview['fields']['learner_name'], 1)
+        self.assertEqual(preview['examples'][0]['changes'][0]['after'], 'Test Learner')
+        with main.db() as conn:
+            self.assertEqual(conn.execute("SELECT learner_name FROM records WHERE dataset_id=?", (self.other,)).fetchone()[0], '  Test   Learner  ')
+        result = main.clean_existing_records(self.other)
+        self.assertEqual(result['records_changed'], 1)
+        self.assertEqual(self.rows(self.other)[0]['learner_name'], 'Test Learner')
+        self.assertEqual(self.rows(self.other)[0]['gender'], 'Female')
+        self.assertEqual(main.preview_record_cleanup(self.other)['records_changed'], 0)
+
     def test_mojibake_text_is_repaired(self):
         value = (
             "Z" + chr(0xe2) + chr(0x80) + chr(0x94)

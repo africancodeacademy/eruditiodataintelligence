@@ -176,14 +176,28 @@ const rules=`<p>Use one header row with unique column names.</p><ul><li>One lear
 $('#checkIdBtn').onclick=async()=>{const datasetId=window.selectedDataset?.()||'default';try{const result=await window.datasetRequest('/api/records/check-id-numbers',undefined,datasetId);const examples=(result.examples||[]).map(item=>`<article><b>${escapeRecordValue(item.learner)}</b><p>${escapeRecordValue(item.issue)} · ${escapeRecordValue(item.id_number)}</p></article>`).join('');openUtility('ID number check',`<p>Checked <b>${fmt(result.records_checked)}</b> records in <b>${escapeRecordValue(window.datasetName?.()||'selected dataset')}</b>.</p><p><b>${fmt(result.valid)}</b> valid · <b>${fmt(result.invalid)}</b> invalid · <b>${fmt(result.missing)}</b> missing.</p><div class="id-check-explanation"><p>A failed checksum means the ID number has 13 digits and looks structurally correct, but the final verification digit does not match the rest of the number.</p><p>South African ID numbers use a mathematical checksum to detect typing or data-entry errors. If the checksum fails, the ID may contain:</p><ul><li>A mistyped digit</li><li>A missing or extra digit</li><li>Digits in the wrong order</li><li>An incorrectly captured ID number</li></ul></div>${examples?`<h3>Records needing review</h3><div class="summary-detail-list">${examples}</div>`:'<p>All recorded ID numbers passed the check.</p>'}`,'DATA QUALITY')}catch(error){openUtility('ID number check unavailable',`<p>${escapeRecordValue(error.message||'Could not check ID numbers.')}</p>`,'DATA QUALITY')}};
 $('#cleanBtn').onclick=async()=>{
   const id=selectedDataset(), name=datasetName();
-  if(!await confirmActionInPage(`Clean formatting in "${name}"? Other datasets will not be changed.`, 'Clean records'))return;
-  try{
-    await api('/api/records/clean',{method:'POST'},id);
-    openUtility('Records cleaned','<p>Existing records were checked and normalized.</p>','DATA QUALITY');
-    await load();
-  }catch(error){
-    console.error('Could not clean records',error);
-    openUtility('Cleaning failed','<p>Could not clean the records. Please try again.</p>','DATA QUALITY');
+  try {
+    const preview=await api('/api/records/clean-preview',undefined,id);
+    if(id!==selectedDataset())return;
+    const fields=Object.entries(preview.fields).map(([field,count])=>`<li>${escapeRecordValue(field.replaceAll('_',' '))}: ${fmt(count)} records</li>`).join('');
+    const examples=preview.examples.flatMap(item=>item.changes.map(change=>`<tr><td>${item.record_id}</td><td>${escapeRecordValue(change.field.replaceAll('_',' '))}</td><td style="white-space:pre-wrap">${escapeRecordValue(change.before)}</td><td style="white-space:pre-wrap">${escapeRecordValue(change.after)}</td></tr>`)).join('');
+    openUtility('Review record cleanup',`<p>Dataset: ${escapeRecordValue(name)}. Checked ${fmt(preview.records_checked)} records; ${fmt(preview.records_changed)} would change. Nothing has been saved yet.</p>${fields?`<h3>Fields to clean</h3><ul>${fields}</ul><h3>Preview (up to 10 records)</h3><div class="table-wrap"><table><thead><tr><th>Record</th><th>Field</th><th>Before</th><th>After</th></tr></thead><tbody>${examples}</tbody></table></div><p>Extra spaces are removed and category capitalisation is standardised.</p><button type="button" class="primary-btn" id="confirmRecordCleanup">Confirm cleanup</button> <button type="button" class="secondary-btn" id="cancelRecordCleanup">Cancel</button>`:'<p>No formatting changes are needed.</p>'}`,'DATA QUALITY');
+    document.querySelector('#cancelRecordCleanup')?.addEventListener('click',()=>$('#utilityModal').classList.add('hidden'));
+    const confirmButton=document.querySelector('#confirmRecordCleanup');
+    if(confirmButton)confirmButton.onclick=async()=>{
+      if(id!==selectedDataset())return;
+      confirmButton.disabled=true;
+      confirmButton.textContent='Cleaning records?';
+      try {
+        const result=await api('/api/records/clean',{method:'POST'},id);
+        openUtility('Records cleaned',`<p>Checked ${fmt(result.records_checked)} records and updated ${fmt(result.records_changed)} in ${escapeRecordValue(name)}.</p>`,'DATA QUALITY');
+        await load();
+      } catch(error) {
+        openUtility('Cleaning failed',`<p>${escapeRecordValue(error.message || 'Could not clean records. Please try again.')}</p>`,'DATA QUALITY');
+      }
+    };
+  } catch(error) {
+    openUtility('Preview unavailable',`<p>${escapeRecordValue(error.message || 'Could not preview cleanup. No changes have been made.')}</p>`,'DATA QUALITY');
   }
 };
 

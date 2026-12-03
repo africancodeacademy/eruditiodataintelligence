@@ -118,7 +118,7 @@ window.authReady = (async () => {
       const link = document.createElement('a');
       link.id = 'dataCapturersNav';
       link.href = '#data-capturers';
-      link.innerHTML = '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="3"/><path d="M6.5 19v-1.5a5.5 5.5 0 0 1 11 0V19M4 5v14M2 7h4M2 12h4M2 17h4"/></svg><span>Data capturers</span>';
+      link.innerHTML = '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="3"/><path d="M6.5 19v-1.5a5.5 5.5 0 0 1 11 0V19"/></svg><span>Data capturers</span>';
       const navigation = document.querySelector('.sidebar nav');
       const accountLink = document.createElement('a');
       accountLink.href = '#account';
