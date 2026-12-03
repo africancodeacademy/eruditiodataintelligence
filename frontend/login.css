@@ -1,4 +1,4 @@
-@import url("/fonts.css");
+@import url("/fonts.css?v=20261203-font-stability-1");
 :root { color-scheme: light; font-family: Inter,Arial,sans-serif; color: #1f1f1f; background: #f0f4f1; font-synthesis: none; }
 * { box-sizing: border-box; }
 html,body { min-height: 100%; }
