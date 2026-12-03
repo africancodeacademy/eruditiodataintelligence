@@ -39,6 +39,12 @@ Apply `supabase/migrations/20261203120000_temporary_durable_imports.sql` to the 
 
 If Supabase returns HTTP 400 while starting a resumable upload, check the response detail shown in the import dialog. Confirm the `private-imports` bucket exists, the durable-import migration has been applied, and the project's global Storage file-size limit is at least 15 MiB; the bucket-level limit alone is not sufficient.
 
+## Database client-access hardening
+
+The initial schema enables RLS on all ten application tables. For a project where that schema is already installed, apply `supabase/migrations/20261203160000_harden_client_role_access.sql` in the Supabase SQL Editor. Then run `scripts/audit_rls.sql` there. All ten application tables and the `private-imports` bucket should report `PASS`; investigate any `FAIL` before relying on the controls. The final query reports whether the SQL Editor's current role bypasses RLS, which may be expected for an administrative connection.
+
+The migration revokes table privileges from `anon`, `authenticated`, and `PUBLIC`, installs restrictive deny policies for the two Supabase client roles, and marks the import bucket private. The application uses its own authenticated FastAPI backend, not Supabase Auth; its privileged Postgres connection may bypass RLS. Backend route-level authorization therefore remains essential. This change does not independently confirm the live project's migration state; run the audit against the intended project after applying it.
+
 Add a random `CRON_SECRET` of at least 16 characters to Vercel Production and redeploy. Vercel sends it as a bearer token when invoking `/api/cron/import-worker`; the endpoint refuses to run when the secret is missing or invalid. Confirm the Vercel project remains on Pro or Enterprise, because Hobby does not support a per-minute schedule.
 
 ## Environment variables
