@@ -2681,3 +2681,11 @@ html body #importModal .import-create-dataset{align-self:center!important;min-he
 html body #importModal #deleteDatasetBtn{top:28px!important;width:34px!important;height:34px!important;min-height:34px!important}
 html body #importModal #deleteDatasetBtn{opacity:1;transform:scale(1);transition:opacity .18s ease,transform .18s ease,visibility 0s linear}
 html body #importModal #deleteDatasetBtn.is-deleting{opacity:0;transform:scale(.65);visibility:hidden;transition:opacity .18s ease,transform .18s ease,visibility 0s linear .18s;pointer-events:none}
+
+/* Keep the destination selector, delete icon, and create action on one baseline. */
+html body #importModal #datasetImportForm>.import-dataset-controls{grid-column:1/-1;display:flex;align-items:flex-end;gap:24px;min-width:0}
+html body #importModal .import-dataset-controls .import-dataset-choice{flex:0 1 402px;width:min(402px,100%);min-width:0;margin:0!important;padding-right:42px!important;box-sizing:border-box}
+html body #importModal .import-dataset-controls #importDataset{display:block;width:100%!important;height:42px!important;min-height:42px!important;max-height:42px!important;margin-top:6px!important;padding:8px 12px!important;line-height:24px!important;box-sizing:border-box!important}
+html body #importModal .import-dataset-controls .import-create-dataset{align-self:flex-end!important;flex:0 0 auto;height:42px!important;min-height:42px!important;margin:0 0 0 0!important;padding:0 14px!important;line-height:20px!important;white-space:nowrap}
+html body #importModal .import-dataset-controls #deleteDatasetBtn{top:24px!important;right:0!important;width:34px!important;height:34px!important;min-height:34px!important}
+@media(max-width:560px){html body #importModal #datasetImportForm>.import-dataset-controls{gap:12px}html body #importModal .import-dataset-controls .import-dataset-choice{flex-basis:min(402px,calc(100% - 145px));padding-right:38px!important}html body #importModal .import-dataset-controls .import-create-dataset{padding:0 10px!important}}
