@@ -354,8 +354,8 @@
     const status = Number(message.match(/\((?:http )?(\d{3})\)/i)?.[1]) || null;
     let category = 'other';
     if (/nosuchkey|object not found/.test(message)) category = 'storage_missing';
-    else if (status === 413 || /15 mib|size limit|too large/.test(message)) category = 'file_size';
-    else if ([401, 403].includes(status) || /signature|permission|unauthori[sz]ed/.test(message)) category = 'authorization';
+    else if ([401, 403].includes(status) || /compact jws|signature|invalid token|permission|unauthori[sz]ed/.test(message)) category = 'authorization';
+    else if (status === 413 || /size limit|file size|too large|exceeded the allowed file size/.test(message)) category = 'file_size';
     else if (/network|fetch|connection|timed out|interrupted/.test(message)) category = 'network_error';
     else if (/workbook|excel|xlsx/.test(message)) category = 'invalid_workbook';
     else if (/mapping|column/.test(message)) category = 'invalid_mapping';
@@ -469,10 +469,13 @@
       if (!response.ok) {
         const detail = await storageErrorDetail(response);
         const reason = detail ? `: ${detail}` : '';
-        const sizeHint = response.status === 400
-          ? ' Check that the private-imports bucket and project upload limit allow this workbook (up to 15 MiB).'
-          : '';
-        throw new Error(`Supabase could not start the upload (${response.status})${reason}.${sizeHint}`);
+        const tokenError = /compact jws|signature|invalid token/i.test(detail);
+        const hint = tokenError
+          ? ' Verify the Supabase project URL and server key refer to the same project.'
+          : response.status === 400
+            ? ' Check the private-imports bucket and project upload-size limits.'
+            : '';
+        throw new Error(`Supabase could not start the upload (${response.status})${reason}.${hint}`);
       }
       const location = response.headers.get('Location');
       if (!location) throw new Error('Supabase did not return a resumable upload URL.');

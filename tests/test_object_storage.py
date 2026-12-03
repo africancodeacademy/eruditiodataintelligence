@@ -8,6 +8,8 @@ from backend import object_storage
 
 
 class SignedUploadTests(unittest.TestCase):
+    TOKEN = "eyJhbGciOiJub25lIn0.eyJzdWIiOiJ1cGxvYWQifQ.signature"
+
     def sign(self, response):
         with (
             patch.object(object_storage, "ENABLED", True),
@@ -18,13 +20,30 @@ class SignedUploadTests(unittest.TestCase):
             return object_storage.create_signed_upload_url("imports/test/workbook.xlsx")
 
     def test_rest_response_extracts_token_from_signed_url(self):
-        self.assertEqual(self.sign({"url": "/object/upload/sign/private-imports/test.xlsx?token=signed%2Btoken"}), "signed+token")
+        self.assertEqual(
+            self.sign({"url": f"/object/upload/sign/private-imports/test.xlsx?token={self.TOKEN}"}),
+            self.TOKEN,
+        )
 
     def test_explicit_token_is_supported(self):
-        self.assertEqual(self.sign({"token": "signed-token"}), "signed-token")
+        self.assertEqual(self.sign({"token": self.TOKEN}), self.TOKEN)
+
+    def test_signed_url_token_takes_precedence_over_response_token(self):
+        response = {
+            "token": "not-a-jws",
+            "url": f"/object/upload/sign/private-imports/test.xlsx?token={self.TOKEN}",
+        }
+        self.assertEqual(self.sign(response), self.TOKEN)
 
     def test_invalid_responses_fail_without_exposing_response(self):
-        for response in ({}, {"url": "/object/upload/sign/test.xlsx"}, {"url": "https://[invalid"}, {"token": 123}, []):
+        for response in (
+            {},
+            {"url": "/object/upload/sign/test.xlsx"},
+            {"url": "https://[invalid"},
+            {"token": 123},
+            {"token": "not-a-jws"},
+            [],
+        ):
             with self.subTest(response=response), self.assertRaises(RuntimeError):
                 self.sign(response)
 

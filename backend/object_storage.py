@@ -95,15 +95,21 @@ def create_signed_upload_url(object_key: str) -> str:
         raise RuntimeError("Could not reach Supabase Storage") from exc
     except (json.JSONDecodeError, UnicodeDecodeError) as exc:
         raise RuntimeError("Supabase Storage returned an invalid signed-upload response") from exc
-    token = result.get("token") if isinstance(result, dict) else None
-    # The Storage REST API returns a URL; the SDK extracts its token for callers.
-    if not token and isinstance(result, dict) and isinstance(result.get("url"), str):
+    token = None
+    # Match the Supabase SDK: the signed URL's token query parameter is authoritative.
+    if isinstance(result, dict) and isinstance(result.get("url"), str):
         try:
             token = parse_qs(urlsplit(result["url"]).query).get("token", [None])[0]
         except ValueError as exc:
             raise RuntimeError("Supabase Storage returned an invalid signed-upload URL") from exc
-    if not isinstance(token, str) or not token:
-        raise RuntimeError("Supabase Storage did not return a signed-upload token")
+    if not token and isinstance(result, dict):
+        token = result.get("token")
+    if (
+        not isinstance(token, str)
+        or len(token.split(".")) != 3
+        or any(not part for part in token.split("."))
+    ):
+        raise RuntimeError("Supabase Storage did not return a valid signed-upload token")
     return token
 
 
