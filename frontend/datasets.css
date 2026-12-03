@@ -58,6 +58,14 @@
   font-weight: 500;
 }
 
+.dataset-picker #datasetSelector {
+  flex: 1 1 360px;
+}
+
+.dataset-picker #datasetLoadingProgress {
+  flex: 0 0 auto;
+}
+
 #refreshDatasetBtn {
   display: inline-flex;
   align-items: center;

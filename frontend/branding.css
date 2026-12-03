@@ -177,9 +177,11 @@ body .record-suggest-menu[hidden]{display:none}
 body .record-suggest-option{padding:9px 10px;color:#222;font-size:13px;font-weight:400;cursor:pointer;border-radius:4px}
 body .record-suggest-option:hover,body .record-suggest-option.active{background:#fcfcfc}
 body input:-webkit-autofill,body input:-webkit-autofill:hover,body input:-webkit-autofill:focus{ -webkit-box-shadow:0 0 0 1000px #fff inset!important;-webkit-text-fill-color:#101828!important;caret-color:#101828;transition:background-color 99999s ease-out}
-body select option{color:#222;background:#fff}
-body select option:hover,body select option:checked,body select option:focus{background:#fcfcfc!important;color:#222!important}
-@supports(appearance:base-select){body select,body select::picker(select){appearance:base-select}body select::picker(select){border:1px solid #d0d5dd;border-radius:8px;background:#fff;color:#222}body select option{padding:8px 10px;font-weight:400}body select option::checkmark{display:none}body select::picker-icon{color:#98a2b3;font-size:10px}}
+body :is(.app-shell,dialog:not(.register-dialog)) select option{color:#222;background:#fff}
+body :is(.app-shell,dialog:not(.register-dialog)) select option:hover,
+body :is(.app-shell,dialog:not(.register-dialog)) select option:checked,
+body :is(.app-shell,dialog:not(.register-dialog)) select option:focus{background:#fcfcfc!important;color:#222!important}
+@supports(appearance:base-select){body :is(.app-shell,dialog:not(.register-dialog)) select,body :is(.app-shell,dialog:not(.register-dialog)) select::picker(select){appearance:base-select}body :is(.app-shell,dialog:not(.register-dialog)) select::picker(select){border:1px solid #d0d5dd;border-radius:8px;background:#fff;color:#222}body :is(.app-shell,dialog:not(.register-dialog)) select option{padding:8px 10px;font-weight:400}body :is(.app-shell,dialog:not(.register-dialog)) select option::checkmark{display:none}body :is(.app-shell,dialog:not(.register-dialog)) select::picker-icon{color:#98a2b3;font-size:10px}}
 body #newFullRecordError{color:#b42318!important;margin:0 0 16px;font-size:14px;line-height:1.4}
 body #newFullRecordError:empty{display:none}
 body #newFullRecordForm .editor-grid input[list]{
@@ -1354,7 +1356,11 @@ html body .content > .dataset-picker {
     margin: 0 0 16px !important;
   }
   html body .content > .dataset-picker #datasetSelector {
-    flex: 0 1 360px;
+    width: auto;
+    flex: 1 1 0;
+  }
+  html body .content > .dataset-picker #refreshDatasetBtn {
+    flex: 0 0 32px;
   }
 }
 

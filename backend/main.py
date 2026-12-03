@@ -128,7 +128,12 @@ async def security_headers(request, call_next):
         response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
         response.headers["Pragma"] = "no-cache"
     response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["X-Frame-Options"] = "DENY"
+    is_embedded_milestone_report = (
+        request.url.path == "/api/reports/eruditio-milestone.html"
+        and request.method == "GET"
+        and request.query_params.get("download", "false").lower() not in {"1", "true", "yes"}
+    )
+    response.headers["X-Frame-Options"] = "SAMEORIGIN" if is_embedded_milestone_report else "DENY"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
     response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
     storage_origin = object_storage.browser_upload_origin() if object_storage.ENABLED else ""
@@ -136,6 +141,7 @@ async def security_headers(request, call_next):
     response.headers["Content-Security-Policy"] = (
         "default-src 'self'; frame-src 'self' blob:; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; "
         f"font-src 'self'; script-src 'self' 'unsafe-inline'; connect-src {connect_sources}"
+        + ("; frame-ancestors 'self'" if is_embedded_milestone_report else "")
     )
     if os.getenv("APP_ENV") == "production":
         response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"

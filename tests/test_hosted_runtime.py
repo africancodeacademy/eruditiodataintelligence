@@ -24,6 +24,28 @@ class HostedRuntimeTests(unittest.TestCase):
         self.assertNotIn("googleapis.com", policy)
         self.assertNotIn("gstatic.com", policy)
 
+    def test_only_inline_milestone_report_can_be_embedded_same_origin(self):
+        async def call_next(request):
+            return Response()
+
+        def headers(path, query=""):
+            request = Request({
+                "type": "http", "method": "GET", "path": path,
+                "query_string": query.encode(), "headers": [],
+            })
+            return asyncio.run(main.security_headers(request, call_next))
+
+        report = headers("/api/reports/eruditio-milestone.html", "dataset_id=default")
+        self.assertEqual(report.headers["X-Frame-Options"], "SAMEORIGIN")
+        self.assertIn("frame-ancestors 'self'", report.headers["Content-Security-Policy"])
+
+        download = headers("/api/reports/eruditio-milestone.html", "download=true")
+        self.assertEqual(download.headers["X-Frame-Options"], "DENY")
+        self.assertNotIn("frame-ancestors 'self'", download.headers["Content-Security-Policy"])
+
+        other = headers("/api/reports/eruditio-milestone.pdf")
+        self.assertEqual(other.headers["X-Frame-Options"], "DENY")
+
     def test_application_rejects_local_runtime_even_with_database_url(self):
         with patch.object(main, "IS_TESTING", False), \
                 patch.object(main, "IS_VERCEL", False), \
