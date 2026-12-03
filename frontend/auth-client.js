@@ -224,7 +224,7 @@ window.authReady = (async () => {
         body.innerHTML = '<p>Loading administrators…</p>';
         modal.classList.remove('hidden');
         try {
-          body.innerHTML = `<h3>Add administrator</h3><p>Administrators have full access to datasets and account management.</p><form id="adminCreateForm" class="dataset-builder"><label>Full name<input name="display_name" required minlength="2" maxlength="100" autocomplete="name"></label><label>Email address<input name="email" type="email" required maxlength="254" autocomplete="email"></label><label>Password<input name="password" type="password" required minlength="14" maxlength="256" autocomplete="new-password"><small>At least 14 characters</small></label><button class="primary-btn" type="submit">Create administrator</button><p role="status" id="adminCreateStatus"></p></form>`;
+          body.innerHTML = `<p>Administrators have full access to datasets and account management.</p><form id="adminCreateForm" class="dataset-builder"><label>Full name<input name="display_name" required minlength="2" maxlength="100" autocomplete="name"></label><label>Email address<input name="email" type="email" required maxlength="254" autocomplete="email"></label><label>Password<input name="password" type="password" required minlength="14" maxlength="256" autocomplete="new-password"><small>At least 14 characters</small></label><button class="primary-btn" type="submit">Create administrator</button><p role="status" id="adminCreateStatus"></p></form>`;
           const form = body.querySelector('#adminCreateForm');
           form.onsubmit = async submitEvent => {
             submitEvent.preventDefault();

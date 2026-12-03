@@ -2575,3 +2575,8 @@ html body #accountSettingsForm .profile-actions button { width: auto; min-height
 @media(max-width: 480px) {
   html body #accountSettingsForm { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Hide the add-record action in the AI view's minimized navigation. */
+html body.assistant-open #eruditioNavigation #sidebarAddRecord {
+  display: none !important;
+}
