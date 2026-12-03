@@ -1330,14 +1330,32 @@ html body .content .welcome {
 
 html body .content > .dataset-picker {
   justify-content: flex-end;
-  width: min(540px, 100%);
+  width: min(540px, calc(100% - 560px));
   max-width: 100%;
-  margin-bottom: -100px !important;
+  margin-bottom: 0 !important;
   padding-right: 0;
-  position: relative;
-  top: auto;
-  right: auto;
+  position: absolute;
+  top: 34px;
+  right: 0;
+  left: auto;
   z-index: 2;
+}
+
+@media (min-width: 761px) {
+  html body .content > .dataset-picker {
+    right: 46px;
+  }
+}
+
+@media (max-width: 760px) {
+  html body .content > .dataset-picker {
+    position: static;
+    width: 100%;
+    margin: 0 0 16px !important;
+  }
+  html body .content > .dataset-picker #datasetSelector {
+    flex: 0 1 360px;
+  }
 }
 
 html body .content > .dataset-picker:has(+ #datasetStatus:not(:empty)) {
