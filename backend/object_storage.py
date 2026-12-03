@@ -42,9 +42,21 @@ def _request(method: str, object_key: str, payload: bytes | None = None) -> byte
         with urlopen(request, timeout=90 if method == "GET" else 30) as response:
             return response.read()
     except HTTPError as exc:
-        if method == "DELETE" and exc.code == 404:
-            return b""
         detail = exc.read(512).decode("utf-8", "replace")
+        if method == "DELETE":
+            if exc.code == 404:
+                return b""
+            try:
+                payload = json.loads(detail)
+            except json.JSONDecodeError:
+                payload = None
+            if (
+                isinstance(payload, dict)
+                and str(payload.get("statusCode")) == "404"
+                and payload.get("error") == "not_found"
+                and payload.get("code") == "NoSuchKey"
+            ):
+                return b""
         raise RuntimeError(f"Supabase Storage returned HTTP {exc.code}: {detail}") from exc
     except (TimeoutError, URLError) as exc:
         raise RuntimeError("Could not reach Supabase Storage") from exc

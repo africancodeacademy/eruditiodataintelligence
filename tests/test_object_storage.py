@@ -1,6 +1,7 @@
 import io
 import json
 import unittest
+from urllib.error import HTTPError
 from unittest.mock import patch
 
 from backend import object_storage
@@ -26,3 +27,31 @@ class SignedUploadTests(unittest.TestCase):
         for response in ({}, {"url": "/object/upload/sign/test.xlsx"}, {"url": "https://[invalid"}, {"token": 123}, []):
             with self.subTest(response=response), self.assertRaises(RuntimeError):
                 self.sign(response)
+
+    def test_delete_ignores_supabase_missing_object_response(self):
+        body = json.dumps({
+            "statusCode": "404",
+            "error": "not_found",
+            "message": "Object not found",
+            "code": "NoSuchKey",
+        }).encode()
+        error = HTTPError("https://project.supabase.co/object/test", 400, "Bad Request", {}, io.BytesIO(body))
+        with (
+            patch.object(object_storage, "ENABLED", True),
+            patch.object(object_storage, "SUPABASE_URL", "https://project.supabase.co"),
+            patch.object(object_storage, "SERVICE_ROLE_KEY", "test-service-key"),
+            patch.object(object_storage, "urlopen", side_effect=error),
+        ):
+            object_storage.delete("imports/test/missing.xlsx")
+
+    def test_delete_still_reports_other_storage_errors(self):
+        body = json.dumps({"statusCode": "404", "error": "not_found", "code": "NoSuchBucket"}).encode()
+        error = HTTPError("https://project.supabase.co/object/test", 400, "Bad Request", {}, io.BytesIO(body))
+        with (
+            patch.object(object_storage, "ENABLED", True),
+            patch.object(object_storage, "SUPABASE_URL", "https://project.supabase.co"),
+            patch.object(object_storage, "SERVICE_ROLE_KEY", "test-service-key"),
+            patch.object(object_storage, "urlopen", side_effect=error),
+            self.assertRaisesRegex(RuntimeError, "HTTP 400"),
+        ):
+            object_storage.delete("imports/test/missing.xlsx")
