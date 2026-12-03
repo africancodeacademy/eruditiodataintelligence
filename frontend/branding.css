@@ -2587,3 +2587,27 @@ html body.assistant-open #eruditioNavigation #sidebarAddRecord {
 #exportBtn[aria-busy="true"]::before { content: ''; width: 12px; height: 12px; border: 2px solid #d0d5dd; border-top-color: #176b53; border-radius: 50%; animation: export-spin .8s linear infinite; }
 @keyframes export-spin { to { transform: rotate(360deg); } }
 @media(prefers-reduced-motion: reduce) { #exportBtn { transition: none; } #exportBtn[aria-busy="true"]::before { animation: none; } }
+
+/* Consistent quiet feedback across workspace controls. */
+html body :is(button, .primary-btn, .secondary-btn, .text-link, .icon-btn, .help-btn) {
+  font-weight: 400 !important;
+  transition: background-color .18s ease, box-shadow .18s ease, transform .18s ease;
+}
+html body :is(button, .primary-btn, .secondary-btn):not(:disabled):active,
+html body .profile:active { transform: scale(.98); box-shadow: 0 0 0 3px #176b5310; }
+html body .profile { cursor: pointer; transition: background-color .18s ease, transform .18s ease; }
+html body .profile b { font-weight: 400 !important; }
+html body #utilityModal .primary-btn {
+  width: auto !important; min-width: 0 !important; justify-self: start;
+  padding: 9px 16px !important; min-height: 38px;
+}
+html body .action-loading { cursor: wait !important; opacity: .75; }
+html body .action-loading::after {
+  content: ''; display: inline-block; vertical-align: middle; width: 12px; height: 12px;
+  margin-left: 8px; border: 2px solid #98a2b3; border-top-color: currentColor;
+  border-radius: 50%; animation: export-spin .8s linear infinite;
+}
+@media(prefers-reduced-motion: reduce) {
+  html body :is(button, .primary-btn, .secondary-btn, .profile) { transition: none; }
+  html body .action-loading::after { animation: none; }
+}

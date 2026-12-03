@@ -58,4 +58,62 @@
       cancel.focus();
     });
   };
+
+  // Follow actual async handlers so feedback lasts for the operation, not a timer.
+  const runBusy = (control, operation) => {
+    control.setAttribute('aria-busy', 'true');
+    control.classList.add('action-loading');
+    return Promise.resolve(operation).finally(() => {
+      control.removeAttribute('aria-busy');
+      control.classList.remove('action-loading');
+    });
+  };
+  const wrapHandler = (element, property, control) => {
+    const original = element[property];
+    if (!original || original.busyWrapped) return;
+    const wrapped = function(event) {
+      const result = original.call(this, event);
+      if (result && typeof result.then === 'function') {
+        return runBusy(control || event.submitter || element.querySelector('button[type="submit"]'), result);
+      }
+      return result;
+    };
+    wrapped.busyWrapped = true;
+    element[property] = wrapped;
+  };
+  document.addEventListener('click', event => {
+    const control = event.target.closest('button, a.secondary-btn, .profile, .icon-btn, .help-btn');
+    if (!control) return;
+    if (control.classList.contains('action-loading')) {
+      event.preventDefault(); event.stopImmediatePropagation(); return;
+    }
+    wrapHandler(control, 'onclick', control);
+    const href = control.getAttribute('href');
+    if (control.matches('a') && href && new URL(href, location.origin).pathname === '/api/template') {
+      event.preventDefault(); event.stopImmediatePropagation();
+      const download = async () => {
+        let url;
+        try {
+          const response = await fetch(href);
+          if (!response.ok) throw new Error('Could not download the template. Please try again.');
+          url = URL.createObjectURL(await response.blob());
+          const link = document.createElement('a');
+          link.href = url; link.download = 'eruditio-template.xlsx';
+          document.body.append(link); link.click(); link.remove();
+        } catch (error) {
+          const message = document.createElement('p');
+          message.setAttribute('role', 'alert'); message.textContent = error.message;
+          control.after(message);
+        } finally { if (url) setTimeout(() => URL.revokeObjectURL(url), 60000); }
+      };
+      runBusy(control, download());
+    }
+  }, true);
+  document.addEventListener('submit', event => {
+    const form = event.target;
+    const button = event.submitter || form.querySelector('button[type="submit"]');
+    if (!button) return;
+    if (button.classList.contains('action-loading')) { event.preventDefault(); event.stopImmediatePropagation(); return; }
+    wrapHandler(form, 'onsubmit', button);
+  }, true);
 })();
