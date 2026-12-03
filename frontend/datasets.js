@@ -239,13 +239,13 @@
 
   const importCard = document.querySelector('#importModal .modal-card');
   createDatasetButton.classList.add('import-create-dataset');
-  importCard.prepend(createDatasetButton);
   createDatasetButton.onclick = () => {
     document.getElementById('importModal').classList.add('hidden');
     createDatasetFlow();
   };
   importCard.insertAdjacentHTML('beforeend', '<form id="datasetImportForm" novalidate><label class="import-dataset-choice">Import into dataset<select id="importDataset" aria-label="Import destination"></select></label><label id="newDatasetLabel" hidden>New dataset name<input id="newDatasetName" maxlength="120" placeholder="e.g. Financial Education 2026"></label><p>Choose an Excel workbook, review its column mapping, and import it. The temporary source file is deleted after processing.</p><p>AI can suggest mappings or troubleshoot errors using column headers and error details only. It never receives workbook rows and cannot guarantee an upload will succeed.</p><div id="columnMapping"></div><p id="datasetImportError" role="alert"></p><button id="submitDatasetImport" class="primary-btn" type="submit" disabled>Import workbook</button></form>');
   const importDatasetChoice = document.querySelector('.import-dataset-choice');
+  importDatasetChoice.after(createDatasetButton);
   deleteDatasetButton.className = 'icon-btn danger';
   deleteDatasetButton.setAttribute('aria-label','Delete selected dataset');
   deleteDatasetButton.title = 'Delete selected dataset';
