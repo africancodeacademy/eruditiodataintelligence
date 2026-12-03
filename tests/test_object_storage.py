@@ -10,6 +10,19 @@ from backend import object_storage
 class SignedUploadTests(unittest.TestCase):
     TOKEN = "eyJhbGciOiJub25lIn0.eyJzdWIiOiJ1cGxvYWQifQ.signature"
 
+    def test_secret_api_key_is_not_sent_as_bearer_jwt(self):
+        key = "sb_secret_test-key"
+        with patch.object(object_storage, "SERVICE_ROLE_KEY", key):
+            self.assertEqual(object_storage._auth_headers(), {"apikey": key})
+
+    def test_legacy_service_role_jwt_is_sent_as_bearer(self):
+        key = "eyJlegacy-service-role"
+        with patch.object(object_storage, "SERVICE_ROLE_KEY", key):
+            self.assertEqual(
+                object_storage._auth_headers(),
+                {"apikey": key, "Authorization": f"Bearer {key}"},
+            )
+
     def sign(self, response):
         with (
             patch.object(object_storage, "ENABLED", True),

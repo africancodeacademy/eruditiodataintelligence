@@ -51,7 +51,7 @@ Required for production:
 | --- | --- |
 | `DATABASE_URL` | Supabase **shared transaction pooler** connection string, including the database password |
 | `SUPABASE_URL` | Supabase Project URL |
-| `SUPABASE_SERVICE_ROLE_KEY` | Supabase Secret API key; server-side only |
+| `SUPABASE_SERVICE_ROLE_KEY` | Supabase Secret API key (`sb_secret_...`) or legacy `service_role` JWT (`eyJ...`); server-side only |
 | `SUPABASE_STORAGE_BUCKET` | `private-imports` |
 | `CRON_SECRET` | Random bearer secret for the Vercel Cron import worker |
 | `APP_ENV` | `production` |
@@ -64,6 +64,8 @@ The Postgres connection requires TLS; the adapter disables server-side prepared 
 Get `DATABASE_URL` from Supabase's **Connect** dialog by selecting **Transaction pooler** under the shared pooler options. Copy the full string rather than constructing the hostname or username; it should use the shared `*.pooler.supabase.com` host and port `6543`. Do not use direct or dedicated endpoints unless the Vercel runtime supports that endpoint's IP version.
 
 `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` must refer to the same Supabase project. After changing any Vercel environment variable, create a new deployment; existing deployments do not receive updated values. Then check the new deployment's Runtime Logs and request `/api/health` again. Diagnose the newest runtime error before proceeding; do not share secret values in logs or support requests.
+
+The Storage adapter sends new `sb_secret_...` keys only in the `apikey` header; legacy JWT `service_role` keys are also sent as a bearer token.
 
 To migrate legacy SQLite records into Postgres, apply the SQL migration in Supabase first. Back up the SQLite database, then run `python scripts/migrate_sqlite_to_postgres.py` for a read-only dry run. The script only prints row counts and refuses non-empty target tables. Add `--apply` only when the target is correct and empty; the copy runs in one Postgres transaction and does not upload original workbook files to Storage.
 

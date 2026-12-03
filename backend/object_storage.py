@@ -14,6 +14,13 @@ BUCKET = os.getenv("SUPABASE_STORAGE_BUCKET", "private-imports").strip()
 ENABLED = bool(SUPABASE_URL and SERVICE_ROLE_KEY)
 
 
+def _auth_headers() -> dict[str, str]:
+    headers = {"apikey": SERVICE_ROLE_KEY}
+    if not SERVICE_ROLE_KEY.startswith("sb_secret_"):
+        headers["Authorization"] = f"Bearer {SERVICE_ROLE_KEY}"
+    return headers
+
+
 def configuration_error() -> str | None:
     if bool(SUPABASE_URL) != bool(SERVICE_ROLE_KEY):
         return "SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY must be configured together"
@@ -33,7 +40,7 @@ def _request(method: str, object_key: str, payload: bytes | None = None) -> byte
     if not ENABLED:
         return b""
     url = _object_url(object_key)
-    headers = {"apikey": SERVICE_ROLE_KEY, "Authorization": f"Bearer {SERVICE_ROLE_KEY}"}
+    headers = _auth_headers()
     if payload is not None:
         headers["Content-Type"] = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         headers["x-upsert"] = "false"
@@ -79,11 +86,7 @@ def create_signed_upload_url(object_key: str) -> str:
         raise RuntimeError("Supabase Storage is not configured")
     encoded_key = "/".join(quote(part, safe="") for part in object_key.split("/"))
     url = f"{SUPABASE_URL}/storage/v1/object/upload/sign/{quote(BUCKET, safe='')}/{encoded_key}"
-    headers = {
-        "apikey": SERVICE_ROLE_KEY,
-        "Authorization": f"Bearer {SERVICE_ROLE_KEY}",
-        "Content-Type": "application/json",
-    }
+    headers = {**_auth_headers(), "Content-Type": "application/json"}
     request = Request(url, data=b"{}", headers=headers, method="POST")
     try:
         with urlopen(request, timeout=30) as response:
