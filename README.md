@@ -1,32 +1,24 @@
 # Eruditio Data Hub
 
-Local MVP for the Eruditio spreadsheet processing workflow.
+Hosted Eruditio spreadsheet processing and data intelligence application.
 
 The interface uses the supplied Eruditio logo in `frontend/eruditio.png` and an
 orange, green and yellow palette inspired by [eruditio.co.za](https://eruditio.co.za/). The logo is
 stored locally so the application does not need to request it from the website at runtime. Typography follows the existing
 Untitled UI-inspired Inter theme.
 
-## Run locally
+## Hosted application
 
-```powershell
-py -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-py run.py
-```
+The application runs on Vercel and requires `DATABASE_URL` for Supabase Postgres. Local server
+startup and the SQLite runtime are disabled; use the deployed HTTPS URL. Create the initial
+administrator account on the sign-in screen. Configure production secrets in Vercel's encrypted
+environment settings and never commit credentials.
 
-Open http://127.0.0.1:8000. Upload `.xlsx` workbooks to run the background validation/import flow. Data is stored in `data/eruditio.db`, original uploads in `data/uploads/`, and duplicate records are ignored using `id_number + session_number`.
+Run the automated test suite with `python -m unittest discover -s tests`. Tests explicitly enable
+the isolated SQLite test harness; that mode is not used by the hosted application.
 
-On first local launch, create the administrator account on the sign-in screen. In production,
-copy the settings from `.env.example` into the hosting platform's secret/environment settings.
-Production startup fails closed unless authentication, a 14+ character admin password, and an
-explicit HTTPS origin are configured. Terminate TLS at a trusted reverse proxy and persist the
-`data/` directory. Never commit `.env` or the SQLite database.
-
-For the current Vercel, Supabase and GitHub readiness status, deployment blockers and migration
-sequence, see [DEPLOYMENT.md](DEPLOYMENT.md). The current app still uses local SQLite and local
-workbook storage; adding hosting credentials alone does not make it safe to deploy serverlessly.
+For Vercel and Supabase environment requirements, database migrations, and deployment checks, see
+[DEPLOYMENT.md](DEPLOYMENT.md).
 
 ## Datasets
 
@@ -60,7 +52,8 @@ original `default` dataset, never all datasets. `GET /api/datasets` lists datase
 Uploads accept a multipart `mapping_json` object mapping source header names to learner field names.
 Map a source to an empty string to retain it only as an extra field.
 
-This is dataset organisation within the local app, not authentication or user-access isolation.
+This describes dataset organisation, not authentication or user-access isolation. See
+[DEPLOYMENT.md](DEPLOYMENT.md) for deployment authorization requirements.
 
 ### Splitting combined names
 
@@ -83,7 +76,9 @@ are preserved and must be corrected manually if needed.
 `POST` to the same URL applies the split. Record details expose `learner_name`,
 `learner_surname`, `facilitator_name`, and `facilitator_surname` separately.
 
-The API surface is intentionally modular: `/api/imports`, `/api/records`, `/api/stats`, and downloadable `/api/imports/{id}/errors.csv` share the same frontend contract in local SQLite mode or when configured with `DATABASE_URL` for Postgres. Supabase Storage and durable import jobs still require separate setup; see [DEPLOYMENT.md](DEPLOYMENT.md).
+The API uses Supabase Postgres and private Supabase Storage for durable imports. The hosted backend
+serves `/api/imports`, `/api/records`, `/api/stats`, and downloadable
+`/api/imports/{id}/errors.csv`; see [DEPLOYMENT.md](DEPLOYMENT.md) for deployment requirements.
 
 Dashboard typography uses Untitled UI's Inter font for headings, metrics, tables, controls,
 and dialogs, with shared font tokens in `frontend/typography.css`. Inter is loaded from
@@ -176,25 +171,23 @@ Choose **Save fortnightly report** to preserve a cumulative, dated snapshot, the
 **View report** to review it. Existing snapshots retain their original figures.
 **Print / PDF** prints the current view. Each reporting period is 14 days, including
 its start date; periods label snapshots and do not filter by training date.
-Everything is stored separately per dataset. The local app has shared editing
-access and does not enforce administrator/manager roles.
+Everything is stored separately per dataset. See [DEPLOYMENT.md](DEPLOYMENT.md)
+for authentication and authorization requirements.
 
 Run calculation tests with `python -m unittest discover -s tests -p test_performance.py -v`.
 
 ## Power BI
 
-The dashboard's **Connect Power BI** option provides a refreshable JSON dataset at
-`http://127.0.0.1:8000/api/powerbi/records?dataset_id=default` and a matching CSV download at
-`http://127.0.0.1:8000/api/powerbi/records.csv?dataset_id=default`. Use **Connect Power BI** to
-get the URL for the currently selected dataset. The dataset ID in a saved Power BI URL stays
+The dashboard's **Connect Power BI** option provides a refreshable JSON dataset and matching CSV
+download from the hosted API. Use **Connect Power BI** to get the URL for the currently selected
+dataset. The dataset ID in a saved Power BI URL stays
 fixed even if you switch datasets in the app. In Power BI Desktop, select **Get data → Web**,
 enter the JSON URL, and select **Anonymous** if prompted. The dataset includes programme,
 session, location, assessment, and validation fields, but omits learner/facilitator names,
 identity numbers, contact details, and bank details.
 
-Power BI Service cannot refresh a URL hosted only on your computer without an on-premises data
-gateway configured to reach this app. Keep the local API private; do not expose it directly to the
-internet. Review your organisation's data policies before publishing reports.
+Use the deployed HTTPS endpoint for Power BI Service refreshes and follow your deployment's
+authentication requirements. Review your organisation's data policies before publishing reports.
 
 ## OpenAI assistant
 

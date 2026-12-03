@@ -34,10 +34,22 @@ from backend.identity import derive_identity, custom_identifier
 ROOT = Path(__file__).resolve().parents[1]
 DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 IS_VERCEL = os.getenv("VERCEL", "").lower() in {"1", "true"}
+IS_TESTING = os.getenv("ERUDITIO_TESTING", "").lower() in {"1", "true"}
 MAX_IMPORT_SIZE = 15 * 1024 * 1024
 IMPORT_LOCK_DURATION = timedelta(minutes=20)
-if IS_VERCEL and not DATABASE_URL:
-    raise RuntimeError("DATABASE_URL is required on Vercel; local SQLite storage is not durable there.")
+
+def validate_runtime_config():
+    if IS_VERCEL:
+        if IS_TESTING:
+            raise RuntimeError("ERUDITIO_TESTING must not be enabled on Vercel.")
+        if not DATABASE_URL:
+            raise RuntimeError("DATABASE_URL is required for the hosted application.")
+        return
+    if IS_TESTING:
+        return
+    raise RuntimeError("This application is hosted-only; local app startup is disabled.")
+
+validate_runtime_config()
 DATA_DIR = Path(os.getenv("APP_DATA_DIR", "/tmp/eruditio-data" if IS_VERCEL else str(ROOT / "data")))
 UPLOAD_DIR = DATA_DIR / "uploads"
 DB_PATH = DATA_DIR / "eruditio.db"
@@ -185,11 +197,13 @@ POWERBI_COLUMNS = (
 )
 
 def db():
-    if DATABASE_URL:
-        return connect_postgres(DATABASE_URL)
-    conn = sqlite3.connect(DB_PATH)
-    conn.row_factory = sqlite3.Row
-    return conn
+    if IS_TESTING and not IS_VERCEL:
+        conn = sqlite3.connect(DB_PATH)
+        conn.row_factory = sqlite3.Row
+        return conn
+    if not DATABASE_URL:
+        raise RuntimeError("DATABASE_URL is required for the hosted application.")
+    return connect_postgres(DATABASE_URL)
 
 def init_db():
     if DATABASE_URL:

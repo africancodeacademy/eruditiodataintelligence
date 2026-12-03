@@ -7,6 +7,8 @@ from unittest.mock import patch
 from fastapi import HTTPException
 from pydantic import ValidationError
 
+os.environ["ERUDITIO_TESTING"] = "1"
+
 from backend import main
 
 

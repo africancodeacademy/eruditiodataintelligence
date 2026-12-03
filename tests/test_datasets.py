@@ -3,6 +3,7 @@ import csv
 import hashlib
 import io
 import json
+import os
 import sqlite3
 import tempfile
 import threading
@@ -13,6 +14,8 @@ from unittest.mock import patch
 
 import pandas as pd
 from fastapi import BackgroundTasks, HTTPException, UploadFile
+
+os.environ["ERUDITIO_TESTING"] = "1"
 
 from backend import main
 

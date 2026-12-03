@@ -1,6 +1,9 @@
+import os
 import json
 import unittest
 from unittest.mock import Mock, patch
+
+os.environ["ERUDITIO_TESTING"] = "1"
 
 from backend import main
 

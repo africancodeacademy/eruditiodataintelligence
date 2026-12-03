@@ -1,5 +1,8 @@
+import os
 import unittest
 from unittest.mock import Mock, patch
+
+os.environ["ERUDITIO_TESTING"] = "1"
 
 from backend import main
 from backend.database import Connection

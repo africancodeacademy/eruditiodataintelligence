@@ -1,7 +1,10 @@
+import os
 import sqlite3
 import unittest
 from contextlib import contextmanager
 from unittest.mock import patch
+
+os.environ["ERUDITIO_TESTING"] = "1"
 
 from backend import main
 

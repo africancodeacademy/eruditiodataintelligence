@@ -1,6 +1,6 @@
 # Vercel, Supabase and GitHub deployment preparation
 
-This repository is **not yet verified for production use**. The app now has an optional Psycopg Postgres connection selected by `DATABASE_URL`, while SQLite remains the local default. The full route and transaction conversion still needs verification. The new production import flow uses Postgres-backed jobs and a Vercel Cron worker, but it must not be deployed until the required schema migration and environment settings are in place. Vercel functions have temporary local storage, so process-local job state is not reliable across function instances.
+This repository is **not yet verified for production use**. The application is hosted-only: runtime startup requires Vercel and `DATABASE_URL`, and local SQLite mode is disabled. SQLite remains available only to explicitly marked automated tests. The Postgres route and transaction behavior still needs staging verification. The durable import flow uses Postgres-backed jobs and a Vercel Cron worker; it requires the schema migration and environment settings below. Vercel functions have temporary local storage, so process-local job state is not reliable across function instances.
 
 The Vercel dashboard has shown the required environment-variable names scoped to Production, but their values and consistency have not been verified. Runtime logs show `DATABASE_URL` failing first on an IPv6 connection and then DNS resolution for a manually constructed host (`db.<project-ref>.supabase.com`). For Vercel, copy the exact Supabase shared transaction pooler connection string, which supports IPv4; do not construct the host yourself. A successful build or deployment does not confirm that the function starts, connects to the intended Supabase project, or has the required schema.
 
@@ -8,7 +8,7 @@ A draft Postgres schema is in [`supabase/migrations/20261202120000_initial_schem
 
 ## Current storage and deployment blockers
 
-- When `DATABASE_URL` is absent, `backend/main.py` opens `data/eruditio.db` with SQLite and initializes/migrates tables when the module is imported. When it is present, the app expects the Supabase Postgres schema to have been applied and does not run the SQLite schema migrations.
+- The hosted backend requires `DATABASE_URL` and an applied Supabase Postgres schema. It refuses to start outside Vercel or without the database connection. `ERUDITIO_TESTING=1` enables SQLite only inside automated tests and must never be set in Vercel.
 - Production workbook bytes upload directly from the browser to the private `private-imports` Supabase Storage bucket. Vercel issues a short-lived signed upload token and later downloads the temporary workbook for preview and processing; the browser upload body does not pass through Vercel.
 - New import jobs and row progress are persisted in Postgres. Vercel Cron claims queued jobs using expiring database leases. The original workbook is deleted after processing, with cleanup retries; abandoned uploads expire after 24 hours. Only processed data remains in the database.
 - Cancellation flags and rate-limit counters remain process-local. Do not treat them as durable cross-instance state.
@@ -19,7 +19,7 @@ Do not treat the existing Production variables or live deployment as evidence th
 
 ## Work required before production
 
-1. Migrate SQLite schema, migrations and query code to Supabase Postgres. Preserve dataset scoping, uniqueness constraints, recycle-bin retention, user assignments and transactional behavior. For Vercel, use Supabase's shared transaction pooler; keep its connection string server-side.
+1. Verify the Postgres schema, query code, dataset scoping, uniqueness constraints, recycle-bin retention, user assignments and transactional behavior against a separate staging Supabase project. For Vercel, use Supabase's shared transaction pooler; keep its connection string server-side.
 2. Verify the direct browser-to-Supabase resumable upload and temporary source deletion against a staging project. The bucket limit is 15 MiB; also confirm the Supabase project's global maximum upload size is at least 15 MiB. Keep the service-role key server-side.
 3. Decide whether Supabase Auth replaces the custom account/session implementation or whether the existing auth remains on Postgres. Enforce authorization on every API route, including dataset membership, and define how the initial administrator is provisioned.
 4. The durable worker is a Vercel Cron job backed by Postgres. This schedule runs every minute and requires Vercel Pro or Enterprise. Set `CRON_SECRET`; the worker uses database leases to recover interrupted jobs and retries temporary-file cleanup on later runs.
@@ -33,7 +33,7 @@ Do not treat the existing Production variables or live deployment as evidence th
 1. The browser computes a SHA-256 digest and sends only filename, file size, and digest to the app.
 2. The app creates an import row and a short-lived Supabase signed upload token. The browser sends the `.xlsx` file directly to Supabase Storage using resumable TUS chunks; Vercel does not receive the browser's upload body.
 3. After upload, Vercel reads the workbook from private Storage to preview headers. When the user confirms the mapping, the app stores a durable queue job.
-4. The browser starts an authenticated `/api/imports/{id}/process` request while polling progress independently. This starts processing on local and preview deployments too. The request and the per-minute Vercel Cron worker share database leases so only one worker claims a job. Processing commits the resulting rows and job status, then deletes the source file. Cron recovers expired leases and retries failed deletion; abandoned uploads expire after 24 hours.
+4. The browser starts an authenticated `/api/imports/{id}/process` request while polling progress independently. The request and the per-minute Vercel Cron worker share database leases so only one worker claims a job. Processing commits the resulting rows and job status, then deletes the source file. Cron recovers expired leases and retries failed deletion; abandoned uploads expire after 24 hours.
 
 Apply `supabase/migrations/20261203120000_temporary_durable_imports.sql` to the intended Supabase project before deploying this version. The migration raises the bucket cap to 15 MiB, adds durable job/progress/cleanup columns, and marks old in-memory `processing` imports as failed so they can be uploaded again. It has not been applied by this code change. Also verify the project's global Storage file-size setting is at least 15 MiB.
 
@@ -63,7 +63,7 @@ Get `DATABASE_URL` from Supabase's **Connect** dialog by selecting **Transaction
 
 `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` must refer to the same Supabase project. After changing any Vercel environment variable, create a new deployment; existing deployments do not receive updated values. Then check the new deployment's Runtime Logs and request `/api/health` again. Diagnose the newest runtime error before proceeding; do not share secret values in logs or support requests.
 
-After the backend conversion is reviewed, apply the SQL migration in Supabase, back up the SQLite database, then run `python scripts/migrate_sqlite_to_postgres.py` for a read-only dry run. The script only prints row counts and refuses non-empty target tables. Add `--apply` only when the target is correct and empty; the copy runs in one Postgres transaction and does not upload original workbook files to Storage.
+To migrate legacy SQLite records into Postgres, apply the SQL migration in Supabase first. Back up the SQLite database, then run `python scripts/migrate_sqlite_to_postgres.py` for a read-only dry run. The script only prints row counts and refuses non-empty target tables. Add `--apply` only when the target is correct and empty; the copy runs in one Postgres transaction and does not upload original workbook files to Storage.
 
 For a Vercel preview, connect the GitHub repository at its root. Vercel's current FastAPI support accepts a custom entrypoint through `tool.vercel.entrypoint`; this project uses `backend.main:app`. Do not rely on production secrets or apply a production schema until the adapter and runtime behavior have been verified against a separate staging Supabase project.
 

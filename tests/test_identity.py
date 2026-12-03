@@ -1,3 +1,4 @@
+import os
 import asyncio
 import sqlite3
 import unittest
@@ -7,6 +8,9 @@ from unittest.mock import patch
 
 from fastapi import HTTPException
 from backend.identity import derive_identity
+
+os.environ["ERUDITIO_TESTING"] = "1"
+
 from backend import main
 
 

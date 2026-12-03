@@ -1,3 +1,4 @@
+import os
 import json
 import sqlite3
 import tempfile
@@ -5,6 +6,8 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
+
+os.environ["ERUDITIO_TESTING"] = "1"
 
 from backend import main
 
