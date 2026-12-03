@@ -58,6 +58,44 @@
   font-weight: 500;
 }
 
+#refreshDatasetBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 32px;
+  width: 32px;
+  height: 32px;
+  padding: 6px;
+  color: #111;
+  background: transparent !important;
+  border: 0 !important;
+  border-radius: 50%;
+  box-shadow: none !important;
+}
+
+#refreshDatasetBtn svg {
+  display: block;
+  width: 19px;
+  height: 19px;
+}
+
+#refreshDatasetBtn:hover,
+#refreshDatasetBtn:focus,
+#refreshDatasetBtn:focus-visible,
+#refreshDatasetBtn:active {
+  color: #111;
+  background: transparent !important;
+  border: 0 !important;
+  outline: none !important;
+  box-shadow: none !important;
+  transform: none !important;
+}
+
+#refreshDatasetBtn:disabled {
+  opacity: .45;
+  cursor: default;
+}
+
 .breadcrumbs strong {
   overflow-wrap: anywhere;
 }
