@@ -545,7 +545,12 @@
         [...assessmentTable.querySelectorAll('tbody tr')].filter(row => /cognitive gain/i.test(row.cells[0]?.textContent || '')).forEach(row => row.remove());
         const row = (assessmentTable.tBodies[0] || assessmentTable.createTBody()).insertRow();
         const values = ['Cognitive gain (paired scores)', Number(gain.paired_records || 0).toLocaleString(), gain.gain_percentage_points == null ? 'Unavailable' : `${Number(gain.gain_percentage_points).toFixed(2)} pp`];
-        values.forEach(value => { row.insertCell().textContent = value; });
+        values.forEach((value, index) => {
+          const cell = row.insertCell();
+          cell.textContent = value;
+          cell.style.textAlign = index ? 'right' : 'left';
+          if (index) cell.style.fontVariantNumeric = 'tabular-nums';
+        });
       }
     }
     const table = summary || (report && ['Programme data analysis report', 'Executive summary'].includes(report.title) ? report : null);
