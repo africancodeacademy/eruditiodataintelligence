@@ -42,6 +42,13 @@ class DatasetAssignments(BaseModel):
     assigned_dataset_ids: list[str] = Field(min_length=1, max_length=100)
 
 
+class AccountUpdate(BaseModel):
+    display_name: str = Field(min_length=2, max_length=100)
+    email: str = Field(min_length=3, max_length=254)
+    current_password: str = Field(min_length=1, max_length=256)
+    new_password: str | None = Field(default=None, min_length=14, max_length=256)
+
+
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -275,6 +282,32 @@ def register(app, db: Callable[[], sqlite3.Connection], frontend_dir) -> None:
         if not user:
             raise HTTPException(401, "Authentication required")
         return {"user": user}
+
+    @app.put("/auth/account")
+    def update_account(payload: AccountUpdate, request: Request):
+        user = current_user(request)
+        if not user or user["role"] != "admin":
+            raise HTTPException(403, "Administrator access required")
+        name, email = payload.display_name.strip(), payload.email.strip().lower()
+        if len(name) < 2 or "@" not in email or any(char.isspace() for char in email):
+            raise HTTPException(422, "Enter a full name and valid email address")
+        key = _client_key(request, user["email"])
+        if _rate_limited(key):
+            raise HTTPException(429, "Too many attempts. Try again in 15 minutes.")
+        with db() as conn:
+            row = conn.execute("SELECT password_hash FROM users WHERE id=?", (user["id"],)).fetchone()
+            if not row or not _verify_password(payload.current_password, row["password_hash"]):
+                _record_failure(key)
+                raise HTTPException(401, "Current password is incorrect")
+            password_hash = _hash_password(payload.new_password) if payload.new_password else row["password_hash"]
+            try:
+                conn.execute("UPDATE users SET display_name=?,email=?,password_hash=? WHERE id=?", (name, email, password_hash, user["id"]))
+            except sqlite3.IntegrityError as error:
+                raise HTTPException(409, "A user with that email already exists") from error
+            if payload.new_password or email != user["email"]:
+                conn.execute("DELETE FROM auth_sessions WHERE user_id=? AND token_hash<>?", (user["id"], _token_hash(request.cookies.get(SESSION_COOKIE, ""))))
+        _clear_failures(key)
+        return {"user": {**user, "display_name": name, "email": email}}
 
     @app.get("/auth/users")
     def list_users(request: Request):

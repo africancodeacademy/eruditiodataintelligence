@@ -156,9 +156,11 @@
   selector.onchange = () => changeDataset(selector.value);
   deleteDatasetButton.onclick = async () => {
     await window.datasetReady;
-    if (datasets.length <= 1) { status.textContent = 'The last dataset cannot be deleted.'; return; }
+    const deleteStatus = document.getElementById('datasetImportError');
+    deleteStatus.textContent = '';
+    if (datasets.length <= 1) { deleteStatus.textContent = 'The last dataset cannot be deleted. Create another dataset first.'; return; }
     const targetId = document.getElementById('importDataset')?.value || selected;
-    if (!targetId || targetId === '__new__') { status.textContent = 'Choose a dataset to delete.'; return; }
+    if (!targetId || targetId === '__new__') { deleteStatus.textContent = 'Choose a dataset to delete.'; return; }
     const target = datasets.find(dataset => dataset.id === targetId);
     const name = target?.name || 'selected dataset';
     if (!await window.confirmActionInPage(`Delete dataset “${name}” and all its records? This cannot be undone.`, 'Delete dataset')) return;
@@ -173,7 +175,7 @@
         if (dropdown.id === 'importDataset') dropdown.value = selected;
       });
       await window.load();
-    } catch (error) { status.textContent = error.message; }
+    } catch (error) { deleteStatus.textContent = error.message; }
     finally { deleteDatasetButton.disabled = false; }
   };
 

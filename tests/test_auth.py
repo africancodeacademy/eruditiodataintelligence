@@ -123,3 +123,21 @@ def test_admin_can_create_another_admin(tmp_path, monkeypatch):
     client.post('/auth/logout')
     assert client.post('/auth/login', json={**initial, 'email': 'capturer@example.com'}).status_code == 200
     assert client.post('/auth/admins', json={**new, 'email': 'third@example.com'}).status_code == 403
+
+def test_admin_updates_own_account(tmp_path, monkeypatch):
+    client = auth_client(tmp_path, monkeypatch)
+    original = {'display_name': 'First Admin', 'email': 'first@example.com', 'password': 'a-secure-test-password'}
+    update = {'display_name': 'Updated Admin', 'email': 'updated@example.com', 'current_password': original['password'], 'new_password': 'new-secure-test-password'}
+    assert client.put('/auth/account', json=update).status_code == 403
+    client.post('/auth/setup', json=original)
+    client.post('/auth/login', json=original)
+    assert client.put('/auth/account', json={**update, 'current_password': 'incorrect'}).status_code == 401
+    assert client.put('/auth/account', json={**update, 'new_password': 'short'}).status_code == 422
+    assert client.post('/auth/admins', json={**original, 'email': 'taken@example.com'}).status_code == 201
+    assert client.put('/auth/account', json={**update, 'email': 'taken@example.com'}).status_code == 409
+    assert client.put('/auth/account', json=update).status_code == 200
+    assert client.get('/auth/me').json()['user']['display_name'] == 'Updated Admin'
+    client.post('/auth/logout')
+    assert client.post('/auth/login', json=original).status_code == 401
+    assert client.post('/auth/login', json={'email': update['email'], 'password': update['new_password']}).status_code == 200
+    assert client.put('/auth/account', json={'display_name': 'Name Only', 'email': update['email'], 'current_password': update['new_password']}).status_code == 200

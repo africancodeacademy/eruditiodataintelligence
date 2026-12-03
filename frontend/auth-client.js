@@ -105,6 +105,51 @@ window.authReady = (async () => {
       link.href = '#data-capturers';
       link.innerHTML = '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="3"/><path d="M6.5 19v-1.5a5.5 5.5 0 0 1 11 0V19M4 5v14M2 7h4M2 12h4M2 17h4"/></svg><span>Data capturers</span>';
       const navigation = document.querySelector('.sidebar nav');
+      const accountLink = document.createElement('a');
+      accountLink.href = '#account';
+      accountLink.innerHTML = '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/></svg><span>My account</span>';
+      navigation.append(accountLink);
+      accountLink.onclick = event => {
+        event.preventDefault();
+        const modal = document.querySelector('#utilityModal');
+        const body = document.querySelector('#utilityBody');
+        modal.classList.remove('capturer-management-modal');
+        document.body.classList.remove('capturer-management-view');
+        document.querySelector('#utilityTitle').textContent = 'My account';
+        document.querySelector('#utilityLabel').textContent = 'ACCOUNT SETTINGS';
+        body.innerHTML = '<form id="accountSettingsForm" class="dataset-builder"><label>Full name<input name="display_name" required minlength="2" maxlength="100" autocomplete="name"></label><label>Email address<input name="email" type="email" required maxlength="254" autocomplete="email"></label><label>Current password<input name="current_password" type="password" required maxlength="256" autocomplete="current-password"></label><label>New password<input name="new_password" type="password" minlength="14" maxlength="256" autocomplete="new-password"><small>Leave blank to keep your password. New passwords need at least 14 characters.</small></label><label>Confirm new password<input name="confirm_password" type="password" maxlength="256" autocomplete="new-password"></label><button class="primary-btn" type="submit">Save changes</button><p id="accountSettingsStatus" role="status"></p></form>';
+        const form = body.querySelector('form');
+        form.elements.display_name.value = window.authUser.display_name;
+        form.elements.email.value = window.authUser.email;
+        modal.classList.remove('hidden');
+        form.onsubmit = async submitEvent => {
+          submitEvent.preventDefault();
+          const status = form.querySelector('#accountSettingsStatus');
+          const values = Object.fromEntries(new FormData(form));
+          if (values.new_password !== values.confirm_password) { status.textContent = 'New passwords do not match.'; return; }
+          delete values.confirm_password;
+          if (!values.new_password) delete values.new_password;
+          const button = form.querySelector('button');
+          button.disabled = true;
+          status.textContent = 'Saving changes…';
+          try {
+            const response = await fetch('/auth/account', {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify(values)});
+            const data = await response.json();
+            if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Could not update account.');
+            Object.assign(user, data.user);
+            if (profile) {
+              profile.querySelector('b').textContent = user.display_name;
+              profile.querySelector('span').textContent = user.display_name.split(/\s+/).map(part=>part[0]).join('').slice(0,2).toUpperCase();
+            }
+            form.elements.current_password.value = '';
+            form.elements.new_password.value = '';
+            form.elements.confirm_password.value = '';
+            document.dispatchEvent(new CustomEvent('authuserchange', {detail:{user}}));
+            status.textContent = 'Account updated.';
+          } catch (error) { status.textContent = error.message; }
+          finally { button.disabled = false; }
+        };
+      };
       const adminsLink = document.createElement('a');
       adminsLink.id = 'administratorsNav';
       adminsLink.href = '#administrators';
