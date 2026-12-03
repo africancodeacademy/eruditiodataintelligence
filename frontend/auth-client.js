@@ -11,20 +11,35 @@ window.authReady = (async () => {
   document.dispatchEvent(new CustomEvent('authuserchange', { detail: { user } }));
   const name = user.display_name || user.email;
   const profile = document.querySelector('.profile');
+  let openProfileOptions;
+  const renderAvatar = () => {
+    if (!profile) return;
+    const avatar = profile.querySelector('span');
+    avatar.replaceChildren();
+    if (user.profile_image) {
+      const image = document.createElement('img');
+      image.src = user.profile_image;
+      image.alt = '';
+      image.style.cssText = 'width:100%;height:100%;object-fit:cover;border-radius:inherit';
+      avatar.append(image);
+    } else avatar.textContent = (user.display_name || user.email).split(/\s+/).map(part=>part[0]).join('').slice(0,2).toUpperCase();
+  };
   if (profile) {
     const initials = name.split(/\s+/).map(part => part[0]).join('').slice(0, 2).toUpperCase();
     profile.querySelector('span').textContent = initials;
     profile.querySelector('b').textContent = name;
     profile.querySelector('small').textContent = user.role === 'admin' ? 'Administrator' : user.role;
-    profile.title = 'Select to sign out';
+    renderAvatar();
+    profile.title = user.role === 'admin' ? 'Open my profile' : 'Select to sign out';
     profile.tabIndex = 0;
     profile.setAttribute('role', 'button');
     const signOut = async () => {
       await fetch('/auth/logout', { method: 'POST' });
       window.location.replace('/login');
     };
-    profile.addEventListener('click', signOut);
-    profile.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') signOut(); });
+    const activateProfile = () => user.role === 'admin' ? openProfileOptions?.() : signOut();
+    profile.addEventListener('click', activateProfile);
+    profile.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); activateProfile(); } });
   }
   const greeting = document.querySelector('.welcome h1');
   if (greeting) greeting.textContent = `${greeting.textContent.split(',')[0]}, ${name.split(/\s+/)[0]}.`;
@@ -108,17 +123,56 @@ window.authReady = (async () => {
       const accountLink = document.createElement('a');
       accountLink.href = '#account';
       accountLink.innerHTML = '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/></svg><span>My account</span>';
-      navigation.append(accountLink);
+      openProfileOptions = () => accountLink.click();
       accountLink.onclick = event => {
         event.preventDefault();
         const modal = document.querySelector('#utilityModal');
         const body = document.querySelector('#utilityBody');
         modal.classList.remove('capturer-management-modal');
         document.body.classList.remove('capturer-management-view');
-        document.querySelector('#utilityTitle').textContent = 'My account';
+        document.querySelector('#utilityTitle').textContent = 'My profile';
         document.querySelector('#utilityLabel').textContent = 'ACCOUNT SETTINGS';
         body.innerHTML = '<form id="accountSettingsForm" class="dataset-builder"><label>Full name<input name="display_name" required minlength="2" maxlength="100" autocomplete="name"></label><label>Email address<input name="email" type="email" required maxlength="254" autocomplete="email"></label><label>Current password<input name="current_password" type="password" required maxlength="256" autocomplete="current-password"></label><label>New password<input name="new_password" type="password" minlength="14" maxlength="256" autocomplete="new-password"><small>Leave blank to keep your password. New passwords need at least 14 characters.</small></label><label>Confirm new password<input name="confirm_password" type="password" maxlength="256" autocomplete="new-password"></label><button class="primary-btn" type="submit">Save changes</button><p id="accountSettingsStatus" role="status"></p></form>';
         const form = body.querySelector('form');
+        form.insertAdjacentHTML('beforebegin', '<section class="dataset-builder"><label>Profile image<input id="profileImageUpload" type="file" accept="image/jpeg,image/png,image/webp"><small>Choose a JPG, PNG or WebP image up to 5 MiB.</small></label><p id="profileImageStatus" role="status"></p></section>');
+        const imageInput = body.querySelector('#profileImageUpload');
+        imageInput.onchange = async () => {
+          const file = imageInput.files[0];
+          if (!file) return;
+          const status = body.querySelector('#profileImageStatus');
+          if (file.size > 5 * 1024 * 1024 || !['image/jpeg','image/png','image/webp'].includes(file.type)) {
+            status.textContent = 'Choose a JPG, PNG or WebP image up to 5 MiB.';
+            imageInput.value = '';
+            return;
+          }
+          imageInput.disabled = true;
+          status.textContent = 'Uploading image…';
+          let bitmap;
+          try {
+            bitmap = await createImageBitmap(file);
+            const canvas = document.createElement('canvas');
+            canvas.width = canvas.height = 256;
+            const context = canvas.getContext('2d');
+            const side = Math.min(bitmap.width, bitmap.height);
+            context.fillStyle = '#fff';
+            context.fillRect(0,0,256,256);
+            context.drawImage(bitmap,(bitmap.width-side)/2,(bitmap.height-side)/2,side,side,0,0,256,256);
+            const response = await fetch('/auth/profile-image', {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({image:canvas.toDataURL('image/jpeg',0.85)})});
+            const data = await response.json();
+            if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Could not upload image.');
+            user.profile_image = data.profile_image;
+            renderAvatar();
+            status.textContent = 'Profile image updated.';
+          } catch (error) { status.textContent = error.message || 'Could not upload image.'; }
+          finally { bitmap?.close(); imageInput.disabled = false; imageInput.value = ''; }
+        };
+        const signOutButton = document.createElement('button');
+        signOutButton.type = 'button';
+        signOutButton.className = 'secondary-btn';
+        signOutButton.textContent = 'Sign out';
+        signOutButton.style.marginTop = '20px';
+        signOutButton.onclick = async () => { await fetch('/auth/logout', {method:'POST'}); window.location.replace('/login'); };
+        body.append(signOutButton);
         form.elements.display_name.value = window.authUser.display_name;
         form.elements.email.value = window.authUser.email;
         modal.classList.remove('hidden');
@@ -139,7 +193,7 @@ window.authReady = (async () => {
             Object.assign(user, data.user);
             if (profile) {
               profile.querySelector('b').textContent = user.display_name;
-              profile.querySelector('span').textContent = user.display_name.split(/\s+/).map(part=>part[0]).join('').slice(0,2).toUpperCase();
+              renderAvatar();
             }
             form.elements.current_password.value = '';
             form.elements.new_password.value = '';

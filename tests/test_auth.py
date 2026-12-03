@@ -141,3 +141,21 @@ def test_admin_updates_own_account(tmp_path, monkeypatch):
     assert client.post('/auth/login', json=original).status_code == 401
     assert client.post('/auth/login', json={'email': update['email'], 'password': update['new_password']}).status_code == 200
     assert client.put('/auth/account', json={'display_name': 'Name Only', 'email': update['email'], 'current_password': update['new_password']}).status_code == 200
+
+def test_admin_profile_image_persists(tmp_path, monkeypatch):
+    import base64
+    client = auth_client(tmp_path, monkeypatch)
+    account = {'display_name': 'Photo Admin', 'email': 'photo@example.com', 'password': 'a-secure-test-password'}
+    assert client.put('/auth/profile-image', json={'image': ''}).status_code == 403
+    client.post('/auth/setup', json=account)
+    client.post('/auth/login', json=account)
+    assert client.put('/auth/profile-image', json={'image': 'data:image/svg+xml;base64,invalid'}).status_code == 422
+    assert client.put('/auth/profile-image', json={'image': 'data:image/jpeg;base64,invalid'}).status_code == 422
+    image = 'data:image/jpeg;base64,' + base64.b64encode(b'\xff\xd8\xfftest\xff\xd9').decode()
+    assert client.put('/auth/profile-image', json={'image': image}).status_code == 200
+    assert client.get('/auth/me').json()['user']['profile_image'] == image
+    client.post('/auth/logout')
+    client.post('/auth/login', json=account)
+    assert client.get('/auth/me').json()['user']['profile_image'] == image
+    assert client.put('/auth/profile-image', json={'image': ''}).status_code == 200
+    assert client.get('/auth/me').json()['user']['profile_image'] is None

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import hashlib
+import base64
+import binascii
 import hmac
 import json
 import os
@@ -47,6 +49,10 @@ class AccountUpdate(BaseModel):
     email: str = Field(min_length=3, max_length=254)
     current_password: str = Field(min_length=1, max_length=256)
     new_password: str | None = Field(default=None, min_length=14, max_length=256)
+
+
+class ProfileImageUpdate(BaseModel):
+    image: str = Field(max_length=350000)
 
 
 def _utcnow() -> datetime:
@@ -116,6 +122,8 @@ def initialize(conn: sqlite3.Connection) -> None:
         user_columns = {row[1] for row in conn.execute("PRAGMA table_info(users)")}
         if "assigned_dataset_id" not in user_columns:
             conn.execute("ALTER TABLE users ADD COLUMN assigned_dataset_id TEXT")
+        if "profile_image" not in user_columns:
+            conn.execute("ALTER TABLE users ADD COLUMN profile_image TEXT")
         conn.executescript("""
             CREATE TABLE IF NOT EXISTS user_datasets (
               user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -281,7 +289,28 @@ def register(app, db: Callable[[], sqlite3.Connection], frontend_dir) -> None:
         user = current_user(request)
         if not user:
             raise HTTPException(401, "Authentication required")
-        return {"user": user}
+        with db() as conn:
+            row = conn.execute("SELECT profile_image FROM users WHERE id=?", (user["id"],)).fetchone()
+        return {"user": {**user, "profile_image": row[0] if row else None}}
+
+    @app.put("/auth/profile-image")
+    def update_profile_image(payload: ProfileImageUpdate, request: Request):
+        user = current_user(request)
+        if not user or user["role"] != "admin":
+            raise HTTPException(403, "Administrator access required")
+        if payload.image:
+            prefix = "data:image/jpeg;base64,"
+            if not payload.image.startswith(prefix):
+                raise HTTPException(422, "Upload a JPEG profile image")
+            try:
+                image = base64.b64decode(payload.image[len(prefix):], validate=True)
+            except (ValueError, binascii.Error) as error:
+                raise HTTPException(422, "Invalid profile image") from error
+            if not image.startswith(b"\xff\xd8\xff") or not image.endswith(b"\xff\xd9"):
+                raise HTTPException(422, "Invalid JPEG profile image")
+        with db() as conn:
+            conn.execute("UPDATE users SET profile_image=? WHERE id=?", (payload.image or None, user["id"]))
+        return {"profile_image": payload.image or None}
 
     @app.put("/auth/account")
     def update_account(payload: AccountUpdate, request: Request):
