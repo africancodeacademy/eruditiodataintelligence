@@ -167,6 +167,7 @@
     const name = target?.name || 'selected dataset';
     if (!await window.confirmActionInPage(`Delete dataset “${name}” and all its records? This cannot be undone.`, 'Delete dataset')) return;
     deleteDatasetButton.disabled = true;
+    deleteDatasetButton.classList.add('is-deleting');
     try {
       await readJSON(`/api/datasets/${encodeURIComponent(targetId)}`, {method:'DELETE'});
       datasets = datasets.filter(dataset => dataset.id !== targetId);
@@ -178,7 +179,10 @@
       });
       await window.load();
     } catch (error) { deleteStatus.textContent = error.message; }
-    finally { deleteDatasetButton.disabled = false; }
+    finally {
+      deleteDatasetButton.classList.remove('is-deleting');
+      deleteDatasetButton.disabled = false;
+    }
   };
 
   const splitNamesButton = document.createElement('button');
