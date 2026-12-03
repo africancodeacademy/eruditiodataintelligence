@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import unittest
@@ -10,7 +11,7 @@ from backend import main
 
 
 class AIImportHelpTests(unittest.TestCase):
-    def test_openai_request_uses_json_mode_without_storage(self):
+    def test_openai_request_uses_default_text_mode_without_storage(self):
         requests = []
 
         class Response:
@@ -36,12 +37,36 @@ class AIImportHelpTests(unittest.TestCase):
             "instructions",
             [{"role": "user", "content": "{}"}],
             1000,
-            json_mode=True,
         )
 
         self.assertIn('"advice"', text)
-        self.assertEqual(requests[0]["text"], {"format": {"type": "json_object"}})
+        self.assertNotIn("text", requests[0])
         self.assertFalse(requests[0]["store"])
+
+    def test_openai_http_400_includes_safe_provider_message(self):
+        error = main.urllib.error.HTTPError(
+            "https://api.openai.com/v1/responses",
+            400,
+            "Bad Request",
+            hdrs=None,
+            fp=io.BytesIO(b'{"error":{"message":"This model does not support JSON mode."}}'),
+        )
+        patcher = patch.object(main.urllib.request, "build_opener")
+        opener = patcher.start()
+        self.addCleanup(patcher.stop)
+        opener.return_value.open.side_effect = error
+
+        with self.assertRaises(HTTPException) as raised:
+            main.request_openai_text(
+                "test-key",
+                "gpt-6-luna",
+                "instructions",
+                [{"role": "user", "content": "{}"}],
+                1000,
+            )
+
+        self.assertEqual(raised.exception.status_code, 502)
+        self.assertIn("This model does not support JSON mode.", raised.exception.detail)
 
     def test_sends_only_headers_and_diagnostics_and_filters_suggestions(self):
         requests = []
@@ -67,7 +92,7 @@ class AIImportHelpTests(unittest.TestCase):
         self.assertEqual(response["mapping"], {"Learner": "learner_name"})
         self.assertEqual(response["advice"], "Review these suggestions before importing.")
         instructions, input_items, max_output_tokens, json_mode = requests[0]
-        self.assertTrue(json_mode)
+        self.assertFalse(json_mode)
         self.assertEqual(max_output_tokens, 1000)
         self.assertIn("never workbook rows, cell values, filenames, or personal identifiers", instructions)
         diagnostics = json.loads(input_items[0]["content"])

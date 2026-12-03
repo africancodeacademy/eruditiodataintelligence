@@ -1304,6 +1304,16 @@ def request_openai_text(api_key: str, model: str, instructions: str, input_items
             raise HTTPException(502, "OpenAI rejected the backend API key. Check its validity and model access.") from error
         if error.code == 429:
             raise HTTPException(503, "OpenAI is rate-limiting requests or the project has reached its usage limit. Try again shortly.") from error
+        if error.code == 400:
+            try:
+                error_payload = json.loads(error.read(4096).decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                error_payload = {}
+            provider_error = error_payload.get("error", {}) if isinstance(error_payload, dict) else {}
+            provider_message = provider_error.get("message") if isinstance(provider_error, dict) else None
+            if isinstance(provider_message, str) and provider_message.strip():
+                detail = " ".join(provider_message.split())[:300]
+                raise HTTPException(502, f"OpenAI rejected the request (HTTP 400): {detail}") from error
         raise HTTPException(502, f"OpenAI request failed (HTTP {error.code}).") from error
     except (urllib.error.URLError, TimeoutError) as error:
         raise HTTPException(502, "Could not reach OpenAI. Check the backend network connection and try again.") from error
@@ -1412,11 +1422,11 @@ def ai_import_help(payload: ImportHelpRequest, dataset_id: str = "default"):
         "explain that AI cannot repair the underlying service or configuration and give an appropriate retry or administrator check. "
         "Give concise, actionable advice. For mapping, suggest only clear matches from exact supplied "
         "headers to available fields; do not map uncertain headers. The user must review suggestions and manually start the import. "
-        'Return a JSON object with "advice" (a short string) and "mapping" (an object whose keys are exact supplied headers and whose '
-        "values are available field names). Use an empty mapping when no confident suggestions apply."
+        'Return only a raw JSON object with "advice" (a short string) and "mapping" (an object whose keys are exact supplied headers '
+        "and whose values are available field names). Do not use Markdown fences. Use an empty mapping when no confident suggestions apply."
     )
     input_items = [{"role": "user", "content": json.dumps(diagnostics, ensure_ascii=False)}]
-    text = request_openai_text(api_key, model, instructions, input_items, 1000, json_mode=True)
+    text = request_openai_text(api_key, model, instructions, input_items, 1000)
     try:
         result = json.loads(text)
     except (TypeError, json.JSONDecodeError) as error:
