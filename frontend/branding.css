@@ -2702,3 +2702,8 @@ html body #importModal #datasetImportForm .import-dataset-controls .import-creat
 
 /* Compact import selector and action to the requested 35px height. */
 html body #importModal #datasetImportForm .import-dataset-controls .import-dataset-choice .ui-select-trigger,html body #importModal #datasetImportForm .import-dataset-controls .import-create-dataset{height:35px!important;min-height:35px!important;max-height:35px!important;box-sizing:border-box!important}
+
+/* Give the dataset builder room for its field names and record columns. */
+html body #utilityModal .modal-card:has(#createDatasetForm){width:min(1100px,calc(100vw - 48px))!important;max-width:1100px!important;max-height:calc(100dvh - 32px)!important;min-height:0;padding:24px!important;overflow:auto!important}
+html body #utilityModal .modal-card:has(#createDatasetForm) .builder-field-list{max-height:300px}
+@media(max-width:600px){html body #utilityModal .modal-card:has(#createDatasetForm){width:calc(100vw - 24px)!important;max-width:none!important;padding:18px!important}}
