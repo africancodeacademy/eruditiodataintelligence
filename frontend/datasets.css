@@ -22,6 +22,8 @@
 .dataset-builder legend { padding: 0 5px; color: #667085; font-size: 11px; font-weight: 700; }
 .builder-choice { display: grid!important; grid-template-columns: 18px 1fr; align-items: center; gap: 8px!important; font-weight: 500!important; }
 .builder-choice select { grid-column: 2; }
+.builder-choice .ui-select-shell { grid-column: 2; width: 100%; min-width: 0; margin: 0; }
+.builder-choice .ui-select-trigger { min-width: 0; min-height: 40px; height: 40px; padding: 0 10px; white-space: nowrap; }
 .builder-choice input[type="radio"] { width: 16px; accent-color: #344054; }
 .dataset-builder-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .dataset-builder-heading b, .dataset-builder-heading small { display: block; }
