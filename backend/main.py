@@ -1731,9 +1731,56 @@ async def create_form_response(payload: dict, dataset_id: str = "default", reque
     if not payload or not any(str(k).startswith("preassessment_") for k in payload):
         raise HTTPException(422, "Combined form fields must use the preassessment_ prefix")
     values = {k: v for k, v in payload.items() if k in RECORD_COLUMNS - {"id", "dataset_id", "import_id", "raw_json"}}
-    aliases = {"preassessment_learner_name": "learner_name", "preassessment_learner_surname": "learner_surname", "preassessment_id_number": "id_number", "preassessment_session_date": "session_date", "preassessment_session_number": "session_number", "preassessment_province": "province", "preassessment_municipality": "municipality", "preassessment_village_town": "village_town", "preassessment_venue": "venue", "preassessment_sector": "sector", "preassessment_gender": "gender", "preassessment_age": "age", "preassessment_contact_number": "contact_number", "preassessment_form1_name_and_surname": "learner_name", "preassessment_form2_name_and_surname": "learner_name", "preassessment_form3_name_and_surname": "learner_name", "preassessment_form1_id_number": "id_number", "preassessment_form2_id_number": "id_number", "preassessment_form3_id_number": "id_number", "preassessment_form1_date_of_training": "session_date", "preassessment_form2_date_of_training": "session_date", "preassessment_form3_date_of_training": "session_date", "preassessment_form1_which_province": "province", "preassessment_form1_which_province_again": "province", "preassessment_form2_province": "province", "preassessment_form3_province": "province", "preassessment_form1_sector": "sector", "preassessment_form2_sector": "sector", "preassessment_form1_facilitator_name": "facilitator_name", "preassessment_form3_facilitator_name": "facilitator_name"}
+    aliases = {"preassessment_learner_name": "learner_name", "preassessment_learner_surname": "learner_surname", "preassessment_id_number": "id_number", "preassessment_session_date": "session_date", "preassessment_session_number": "session_number", "preassessment_province": "province", "preassessment_municipality": "municipality", "preassessment_village_town": "village_town", "preassessment_venue": "venue", "preassessment_sector": "sector", "preassessment_gender": "gender", "preassessment_age": "age", "preassessment_contact_number": "contact_number", "preassessment_form1_name_and_surname": "learner_name", "preassessment_form2_name_and_surname": "learner_name", "preassessment_form3_name_and_surname": "learner_name", "preassessment_form1_id_number": "id_number", "preassessment_form2_id_number": "id_number", "preassessment_form3_id_number": "id_number", "preassessment_form1_date_of_training": "session_date", "preassessment_form2_date_of_training": "session_date", "preassessment_form3_date_of_training": "session_date", "preassessment_form1_which_province": "province", "preassessment_form1_which_province_again": "province", "preassessment_form2_province": "province", "preassessment_form3_province": "province", "preassessment_form1_sector": "sector", "preassessment_form2_sector": "sector", "preassessment_form1_facilitator_name": "facilitator_name", "preassessment_form3_facilitator_name": "facilitator_name", "preassessment_individual_name": "learner_name", "preassessment_individual_surname": "learner_surname", "preassessment_individual_id_number": "id_number", "preassessment_individual_date_of_training": "session_date", "preassessment_individual_province": "province", "preassessment_individual_sector": "sector", "preassessment_individual_facilitator_name": "facilitator_name"}
     for source, target in aliases.items():
         if source in payload and target not in values: values[target] = payload[source]
+    stage = str(payload.get("preassessment_assessment_stage", "")).strip().lower()
+    if stage not in {"pre", "post"}:
+        raise HTTPException(422, "Choose whether this is a pre-assessment or post-assessment")
+    pre_money_questions = [
+        "I will budget so that I can see what I can afford to do with my money",
+        "I think a bank account will help me keep my money safe",
+        "I will avoid buying things on account just because I can",
+        "I will make sure that I really need something before I buy it",
+        "I will open a bank account and learn how to use it",
+        "I will work towards achieving my goals by controlling the way I spend my money",
+        "I will save money every month, even if it is just a little for a brighter future",
+        "I will pay all my bills, on time, every month",
+        "I will ask for my free credit report every year",
+        "If I am unable to pay my bills, I will immediately speak to my creditors",
+    ]
+    post_money_questions = [
+        "When you don’t have the things you want, you don’t have quality of life, your standards of living are compromised – so always buy the things you want and desire.",
+        "Keep your money safe by locking it in a cupboard and making sure that you are the only one with a key.",
+        "Whenever you see a sale – buy something! This will help you save money over the long run.",
+        "To help you save money, make a shopping list of the things you need, and take enough money with you to buy items that might be on sale.",
+        "Going from shop to shop comparing prices wastes time and creates the risk that the items you wanted to buy will be sold out by the time you return.",
+        "Having a monthly budget is just a theory – the most important thing that will help you work wisely with your money is to know what you want to buy.",
+        "It’s difficult to save money monthly when you only have a small amount like R20 left at the end of the month.",
+        "It is important to pay all your accounts on time, except when you can see that you are running short of money.",
+        "It is not necessary for you to know what your credit report says about you.",
+        "If you have accounts and you have skipped some payments, it is not important to contact your creditors and make an arrangement to catch up.",
+    ]
+    credit_questions = [
+        "I find it useful to have access to credit in times of unforeseen emergencies like a family crisis",
+        "I pay the amount due on my credit in full each month",
+        "I get large items like appliances immediately, even though I am still paying for them via credit",
+        "I don’t need to understand my responsibilities that are listed in a credit agreement",
+        "I am protected by the National Credit Act and it helps me from borrowing more than what I can repay",
+        "I will use credit wisely",
+    ]
+    correct = {"pre": {"Agree", "True"}, "post": {"Agree", "True"}}[stage]
+    selected = []
+    money_questions = pre_money_questions if stage == "pre" else post_money_questions
+    for prefix, questions in (("money", money_questions), ("credit", credit_questions)):
+        for index, question in enumerate(questions, 1):
+            answer = str(payload.get(f"preassessment_individual_{stage}_{prefix}_q{index}", "")).strip()
+            if answer:
+                selected.append(answer in correct)
+    if selected:
+        score = sum(selected) / len(selected) * 100
+        values["pre_assessment_percent" if stage == "pre" else "post_assessment_percent"] = round(score, 2)
+        values["pre_assessment" if stage == "pre" else "post_assessment"] = round(score, 2)
     values["raw_json"] = json.dumps(payload, ensure_ascii=False)
     values["validation_status"] = "validated"; values["validation_errors"] = None; values["dataset_id"] = dataset_id
     with db() as conn:
