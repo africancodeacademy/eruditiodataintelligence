@@ -232,7 +232,8 @@ def init_db():
                     "Temporary durable-import schema is not installed. Apply the reviewed import migration before starting the app."
                 )
             c.execute(
-                "INSERT INTO datasets(id,name,created_at) VALUES (?,?,?) ON CONFLICT(id) DO NOTHING",
+                "INSERT INTO datasets(id,name,created_at) SELECT ?,?,? "
+                "WHERE NOT EXISTS (SELECT 1 FROM datasets) ON CONFLICT(id) DO NOTHING",
                 ("default", "Financial Education Trainning", datetime.now(timezone.utc).isoformat()),
             )
             auth.initialize(c)
@@ -289,7 +290,11 @@ def init_db():
 def migrate_datasets():
     with db() as c:
         c.execute("CREATE TABLE IF NOT EXISTS datasets (id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at TEXT NOT NULL)")
-        c.execute("INSERT OR IGNORE INTO datasets VALUES (?,?,?)", ("default", "Financial Education Trainning", datetime.now(timezone.utc).isoformat()))
+        c.execute(
+            "INSERT OR IGNORE INTO datasets(id,name,created_at) SELECT ?,?,? "
+            "WHERE NOT EXISTS (SELECT 1 FROM datasets)",
+            ("default", "Financial Education Trainning", datetime.now(timezone.utc).isoformat()),
+        )
         c.execute("""CREATE TABLE IF NOT EXISTS user_datasets (
             user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
             dataset_id TEXT NOT NULL REFERENCES datasets(id) ON DELETE CASCADE,
@@ -471,14 +476,23 @@ def delete_dataset(dataset_id: str):
         count = conn.execute("SELECT COUNT(*) FROM datasets").fetchone()[0]
         if count <= 1:
             raise HTTPException(422, "The last dataset cannot be deleted.")
+        import_ids = [row[0] for row in conn.execute("SELECT id FROM imports WHERE dataset_id=?", (dataset_id,))]
         for table, query, args in (
             ("records", "DELETE FROM records WHERE dataset_id=?", (dataset_id,)),
             ("recycled_records", "DELETE FROM recycled_records WHERE dataset_id=?", (dataset_id,)),
             ("errors", "DELETE FROM errors WHERE import_id IN (SELECT id FROM imports WHERE dataset_id=?)", (dataset_id,)),
             ("imports", "DELETE FROM imports WHERE dataset_id=?", (dataset_id,)),
+            ("user_datasets", "DELETE FROM user_datasets WHERE dataset_id=?", (dataset_id,)),
+            ("users", "UPDATE users SET assigned_dataset_id=NULL WHERE assigned_dataset_id=?", (dataset_id,)),
             ("datasets", "DELETE FROM datasets WHERE id=?", (dataset_id,)),
         ):
             conn.execute(query, args)
+    for import_id in import_ids:
+        flag = CANCEL_FLAGS.get(import_id)
+        if flag:
+            flag.set()
+        with IMPORT_PROGRESS_LOCK:
+            IMPORT_PROGRESS.pop(import_id, None)
     return {"status": "deleted", "dataset_id": dataset_id}
 
 def clean_key(value: object) -> str:
@@ -695,6 +709,9 @@ def process_import(import_id: str, payload: bytes, filename: str, dataset_id: st
                 set_import_progress(import_id, "checking", processed, total)
         set_import_progress(import_id, "saving", total, total)
         with DB_LOCK, db() as conn:
+            # Another instance may have deleted this import's dataset while we read it.
+            if not conn.execute("SELECT id FROM imports WHERE id=? AND dataset_id=?", (import_id, dataset_id)).fetchone():
+                return
             if CANCEL_FLAGS.get(import_id, threading.Event()).is_set():
                 conn.execute(
                     "UPDATE imports SET status='cancelled',completed_at=?,worker_lock_until=NULL WHERE id=?",

@@ -418,6 +418,75 @@ class DatasetTests(unittest.TestCase):
         finally:
             main.CANCEL_FLAGS.pop(first["id"], None)
 
+    def test_deleted_default_dataset_stays_deleted_after_startup(self):
+        self.upload("default")
+        self.upload(self.other)
+        self.assertEqual(main.delete_dataset("default")["status"], "deleted")
+        main.init_db()
+        main.init_db()
+        self.assertEqual([dataset["id"] for dataset in main.datasets()], [self.other])
+        with main.db() as conn:
+            self.assertIsNone(conn.execute("SELECT id FROM datasets WHERE id='default'").fetchone())
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM records WHERE dataset_id='default'").fetchone()[0], 0)
+        self.assertEqual(len(self.rows(self.other)), 1)
+
+    def test_dataset_deletion_clears_assignments_and_pending_imports(self):
+        uploaded = self.upload(self.other)
+        flag = threading.Event()
+        main.CANCEL_FLAGS[uploaded["id"]] = flag
+        self.addCleanup(main.CANCEL_FLAGS.pop, uploaded["id"], None)
+        with main.db() as conn:
+            user = conn.execute(
+                "INSERT INTO users(email,password_hash,display_name,role,assigned_dataset_id,created_at) "
+                "VALUES ('delete-test@example.test','unused','Test capturer','data_capturer',?,'2026-12-08')",
+                (self.other,),
+            ).lastrowid
+            conn.execute("INSERT INTO user_datasets(user_id,dataset_id) VALUES (?,?)", (user, self.other))
+            conn.execute("INSERT INTO user_datasets(user_id,dataset_id) VALUES (?,?)", (user, "default"))
+            conn.execute("INSERT INTO errors(import_id,row_number,field,message) VALUES (?,2,'id_number','test')", (uploaded["id"],))
+        main.delete_dataset(self.other)
+        self.assertTrue(flag.is_set())
+        main.init_db()
+        with main.db() as conn:
+            self.assertIsNone(conn.execute("SELECT id FROM datasets WHERE id=?", (self.other,)).fetchone())
+            self.assertIsNone(conn.execute("SELECT assigned_dataset_id FROM users WHERE id=?", (user,)).fetchone()[0])
+            self.assertEqual([row[0] for row in conn.execute("SELECT dataset_id FROM user_datasets WHERE user_id=?", (user,))], ["default"])
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM imports WHERE dataset_id=?", (self.other,)).fetchone()[0], 0)
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM errors WHERE import_id=?", (uploaded["id"],)).fetchone()[0], 0)
+
+    def test_worker_cannot_save_after_dataset_is_deleted_on_another_instance(self):
+        payload, _ = self.workbook()
+        tasks = BackgroundTasks()
+        imported = asyncio.run(main.upload(tasks, UploadFile(filename="pending.xlsx", file=io.BytesIO(payload)), self.other, "{}"))
+        original_clean = main.clean_record
+        deleted = False
+
+        def delete_while_processing(item):
+            nonlocal deleted
+            if not deleted:
+                main.delete_dataset(self.other)
+                # Other instances do not share the cancellation Event dictionary.
+                main.CANCEL_FLAGS.pop(imported["id"], None)
+                deleted = True
+            return original_clean(item)
+
+        with patch.object(main, "clean_record", side_effect=delete_while_processing):
+            asyncio.run(tasks())
+        self.assertTrue(deleted)
+        main.init_db()
+        with main.db() as conn:
+            for table in ("datasets", "records", "imports"):
+                field = "id" if table == "datasets" else "dataset_id"
+                self.assertEqual(conn.execute(f"SELECT COUNT(*) FROM {table} WHERE {field}=?", (self.other,)).fetchone()[0], 0)
+
+    def test_last_dataset_deletion_is_rejected_without_changing_records(self):
+        main.delete_dataset("default")
+        self.upload(self.other)
+        with self.assertRaises(HTTPException) as error:
+            main.delete_dataset(self.other)
+        self.assertEqual(error.exception.status_code, 422)
+        self.assertEqual(len(self.rows(self.other)), 1)
+
     def test_mapping_validation_does_not_replace_existing_import(self):
         self.upload("default")
         with self.assertRaises(HTTPException):
