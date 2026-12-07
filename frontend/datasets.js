@@ -22,7 +22,7 @@
   const dropdownObserver = new MutationObserver(sortDropdowns);
   dropdownObserver.observe(document.documentElement,{childList:true,subtree:true,characterData:true});
   sortDropdowns();
-  let selected = 'default';
+  let selected = '';
   let datasets = [];
   const selector = document.createElement('select');
   selector.id = 'datasetSelector';
@@ -98,7 +98,9 @@
   };
   window.datasetRequest = async (path, options, id) => {
     await window.datasetReady;
-    return readJSON(window.datasetUrl(path, id || selected), options);
+    const datasetId = id || selected;
+    if (!datasetId) throw Error('Create a dataset first.');
+    return readJSON(window.datasetUrl(path, datasetId), options);
   };
   const renderSelector = () => {
     const user = window.authUser;
@@ -111,8 +113,8 @@
     selector.disabled = !available.length || (user?.role === 'data_capturer' && available.length < 2);
     if (!available.length) selector.replaceChildren(new Option('No datasets available', ''));
     picker.hidden = user?.role === 'data_capturer' && available.length < 2;
-    document.querySelector('.breadcrumbs strong').textContent = window.datasetName();
-    workspace.querySelector('b').textContent = window.datasetName();
+    document.querySelector('.breadcrumbs strong').textContent = window.datasetName() || 'No datasets';
+    workspace.querySelector('b').textContent = window.datasetName() || 'No datasets';
     workspace.querySelector('small').textContent = 'Selected dataset';
   };
   const changeDataset = id => {
@@ -123,16 +125,18 @@
     }
     selected = id;
     renderSelector();
-    localStorage.setItem('eruditio.dataset', id);
+    if (id) localStorage.setItem('eruditio.dataset', id);
+    else localStorage.removeItem('eruditio.dataset');
     document.dispatchEvent(new CustomEvent('datasetchange'));
   };
   window.datasetReady = readJSON('/api/datasets').then(items => {
     datasets = items;
     const assignedIds = window.authUser?.role === 'data_capturer'
-      ? window.authUser.assigned_dataset_ids || [window.authUser.assigned_dataset_id].filter(Boolean)
+      ? (window.authUser.assigned_dataset_ids || [window.authUser.assigned_dataset_id].filter(Boolean)).filter(id => items.some(item => item.id === id))
       : [];
     const saved = localStorage.getItem('eruditio.dataset');
     selected = assignedIds.includes(saved) ? saved : assignedIds[0] || (items.some(item => item.id === saved) ? saved : items[0]?.id || '');
+    if (!selected) localStorage.removeItem('eruditio.dataset');
     renderSelector();
   }).catch(error => {
     console.error('Could not load datasets', error);
@@ -160,7 +164,6 @@
     await window.datasetReady;
     const deleteStatus = document.getElementById('datasetImportError');
     deleteStatus.textContent = '';
-    if (datasets.length <= 1) { deleteStatus.textContent = 'The last dataset cannot be deleted. Create another dataset first.'; return; }
     const targetId = document.getElementById('importDataset')?.value || selected;
     if (!targetId || targetId === '__new__') { deleteStatus.textContent = 'Choose a dataset to delete.'; return; }
     const target = datasets.find(dataset => dataset.id === targetId);
@@ -171,12 +174,13 @@
     try {
       await readJSON(`/api/datasets/${encodeURIComponent(targetId)}`, {method:'DELETE'});
       datasets = datasets.filter(dataset => dataset.id !== targetId);
-      if (selected === targetId) changeDataset(datasets[0].id);
+      if (selected === targetId) changeDataset(datasets[0]?.id || '');
       else renderSelector();
       document.querySelectorAll('select').forEach(dropdown => {
         dropdown.querySelectorAll(`option[value="${CSS.escape(targetId)}"]`).forEach(option => option.remove());
-        if (dropdown.id === 'importDataset') dropdown.value = selected;
+        if (dropdown.id === 'importDataset') dropdown.value = selected || '__new__';
       });
+      document.getElementById('newDatasetLabel').hidden = datasets.length > 0;
       await window.load();
     } catch (error) { deleteStatus.textContent = error.message; }
     finally {
@@ -646,8 +650,8 @@
     progressAiResult.textContent = '';
     document.getElementById('progress').classList.add('hidden');
     destination.replaceChildren(...datasets.map(dataset => new Option(dataset.name, dataset.id)), new Option('Create a new dataset', '__new__'));
-    destination.value = selected;
-    document.getElementById('newDatasetLabel').hidden = true;
+    destination.value = selected || '__new__';
+    document.getElementById('newDatasetLabel').hidden = destination.value !== '__new__';
   };
   document.getElementById('newImportBtn').addEventListener('click', resetImport);
   destination.onchange = () => {

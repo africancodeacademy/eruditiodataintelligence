@@ -139,7 +139,12 @@ async function load(){
     await datasetReady;
     const id=selectedDataset();
     if(!id){
-      stats({records:0});imports([]);window.rows=[];records([]);renderQuality({});
+      if(version!==dashboardLoadVersion)return;
+      const empty={records:0,provinces:0,sessions:0};
+      stats(empty);renderAnalytics(empty);imports([]);window.rows=[];records([]);renderQuality(empty);
+      window.dashboardStats={...empty,dataset_id:''};
+      document.dispatchEvent(new CustomEvent('datasetstatsready',{detail:window.dashboardStats}));
+      window.showDatasetLoading?.(100);
       $('#datasetStatus').textContent='No datasets available. Create a dataset to begin.';
       return;
     }

@@ -70,6 +70,10 @@ class DatasetTests(unittest.TestCase):
             item.start()
             self.addCleanup(item.stop)
         main.init_db()
+        # Existing-dataset scenarios use an explicit fixture; startup creates none.
+        with main.db() as conn:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM datasets").fetchone()[0], 0)
+            conn.execute("INSERT INTO datasets VALUES ('default','Financial Education Trainning','2026-01-01')")
         self.other = main.create_dataset(main.DatasetCreate(name="Other programme"))["id"]
 
     def workbook(self, custom=False):
@@ -411,8 +415,8 @@ class DatasetTests(unittest.TestCase):
             self.assertEqual(self.rows("default"), [])
             self.assertEqual(main.imports("default"), [])
             self.assertEqual(len(self.rows(self.other)), 1)
-            self.assertEqual([item['id'] for item in main.datasets()], [self.other])
-            # The unused seeded dataset is hidden, not deleted from storage.
+            self.assertEqual({item['id'] for item in main.datasets()}, {'default', self.other})
+            # Reset clears records; deleting the dataset is a separate action.
             with main.db() as conn:
                 self.assertIsNotNone(conn.execute("SELECT id FROM datasets WHERE id='default'").fetchone())
         finally:
@@ -479,13 +483,20 @@ class DatasetTests(unittest.TestCase):
                 field = "id" if table == "datasets" else "dataset_id"
                 self.assertEqual(conn.execute(f"SELECT COUNT(*) FROM {table} WHERE {field}=?", (self.other,)).fetchone()[0], 0)
 
-    def test_last_dataset_deletion_is_rejected_without_changing_records(self):
+    def test_last_dataset_can_be_deleted_and_workspace_stays_empty(self):
         main.delete_dataset("default")
         self.upload(self.other)
-        with self.assertRaises(HTTPException) as error:
-            main.delete_dataset(self.other)
-        self.assertEqual(error.exception.status_code, 422)
-        self.assertEqual(len(self.rows(self.other)), 1)
+        self.assertEqual(main.delete_dataset(self.other)["status"], "deleted")
+        main.init_db()
+        main.init_db()
+        self.assertEqual(main.datasets(), [])
+        with main.db() as conn:
+            for table in ("datasets", "records", "imports"):
+                self.assertEqual(conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 0)
+        new_dataset = main.create_dataset(main.DatasetCreate(name="Start again"))["id"]
+        self.upload(new_dataset)
+        self.assertEqual([item["id"] for item in main.datasets()], [new_dataset])
+        self.assertEqual(len(self.rows(new_dataset)), 1)
 
     def test_mapping_validation_does_not_replace_existing_import(self):
         self.upload("default")

@@ -231,11 +231,6 @@ def init_db():
                 raise RuntimeError(
                     "Temporary durable-import schema is not installed. Apply the reviewed import migration before starting the app."
                 )
-            c.execute(
-                "INSERT INTO datasets(id,name,created_at) SELECT ?,?,? "
-                "WHERE NOT EXISTS (SELECT 1 FROM datasets) ON CONFLICT(id) DO NOTHING",
-                ("default", "Financial Education Trainning", datetime.now(timezone.utc).isoformat()),
-            )
             auth.initialize(c)
         return
     with db() as c:
@@ -290,11 +285,6 @@ def init_db():
 def migrate_datasets():
     with db() as c:
         c.execute("CREATE TABLE IF NOT EXISTS datasets (id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at TEXT NOT NULL)")
-        c.execute(
-            "INSERT OR IGNORE INTO datasets(id,name,created_at) SELECT ?,?,? "
-            "WHERE NOT EXISTS (SELECT 1 FROM datasets)",
-            ("default", "Financial Education Trainning", datetime.now(timezone.utc).isoformat()),
-        )
         c.execute("""CREATE TABLE IF NOT EXISTS user_datasets (
             user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
             dataset_id TEXT NOT NULL REFERENCES datasets(id) ON DELETE CASCADE,
@@ -308,6 +298,11 @@ def migrate_datasets():
             columns = [row[1] for row in c.execute(f"PRAGMA table_info({table})")]
             if "dataset_id" in columns:
                 continue
+            # Only legacy unscoped data needs a default destination. New or
+            # intentionally empty workspaces must remain without datasets.
+            if c.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone():
+                c.execute("INSERT OR IGNORE INTO datasets VALUES (?,?,?)",
+                          ("default", "Financial Education Trainning", datetime.now(timezone.utc).isoformat()))
             schema = c.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone()[0]
             sequence = c.execute("SELECT seq FROM sqlite_sequence WHERE name=?", (table,)).fetchone() if "AUTOINCREMENT" in schema.upper() else None
             indexes = [row[0] for row in c.execute("SELECT sql FROM sqlite_master WHERE type='index' AND tbl_name=? AND sql IS NOT NULL", (table,))]
@@ -451,13 +446,7 @@ def datasets(request: Request = None):
             return [dict(row) for row in conn.execute(
                 f"SELECT * FROM datasets WHERE id IN ({','.join('?' for _ in assigned)}) ORDER BY created_at,id", assigned
             )]
-        return [dict(row) for row in conn.execute(
-            "SELECT d.* FROM datasets d WHERE NOT (d.id='default' AND d.name='Financial Education Trainning' "
-            "AND NOT EXISTS (SELECT 1 FROM records r WHERE r.dataset_id=d.id) "
-            "AND NOT EXISTS (SELECT 1 FROM imports i WHERE i.dataset_id=d.id) "
-            "AND NOT EXISTS (SELECT 1 FROM user_datasets u WHERE u.dataset_id=d.id) "
-            "AND NOT EXISTS (SELECT 1 FROM users u WHERE u.assigned_dataset_id=d.id)) ORDER BY d.created_at,d.id"
-        )]
+        return [dict(row) for row in conn.execute("SELECT * FROM datasets ORDER BY created_at,id")]
 
 @app.post("/api/datasets", status_code=201)
 def create_dataset(payload: DatasetCreate):
@@ -473,9 +462,6 @@ def create_dataset(payload: DatasetCreate):
 def delete_dataset(dataset_id: str):
     require_dataset(dataset_id)
     with DB_LOCK, db() as conn:
-        count = conn.execute("SELECT COUNT(*) FROM datasets").fetchone()[0]
-        if count <= 1:
-            raise HTTPException(422, "The last dataset cannot be deleted.")
         import_ids = [row[0] for row in conn.execute("SELECT id FROM imports WHERE dataset_id=?", (dataset_id,))]
         for table, query, args in (
             ("records", "DELETE FROM records WHERE dataset_id=?", (dataset_id,)),

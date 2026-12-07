@@ -134,7 +134,10 @@
     if (!panel.querySelector('#perfStatus')) showLoading();
     try {
       await window.datasetReady;
-      const id=window.selectedDataset(); const data=await api('/api/performance',undefined,id);
+      if(version!==requestVersion)return;
+      const id=window.selectedDataset();
+      if(!id){live=null;current=null;panel.innerHTML='<h1>Performance</h1><p>No datasets available. Create a dataset to begin.</p>';return;}
+      const data=await api('/api/performance',undefined,id);
       if(version!==requestVersion || id!==window.selectedDataset())return;
       live=data;
       if(!editing && !snapshot)render(data);
