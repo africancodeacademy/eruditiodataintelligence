@@ -290,13 +290,16 @@ sidebarAddRecord.textContent='+ Add record';
 sidebarAddRecord.setAttribute('aria-label','Add record');
 sidebarAddRecord.addEventListener('click',()=>window.openNewRecord?.());
 document.querySelector('.sidebar nav')?.after(sidebarAddRecord);
+const sidebarWordmark=document.createElement('div');
+sidebarWordmark.className='sidebar-wordmark';
+sidebarWordmark.setAttribute('aria-label','Eruditio Data Intelligence');
+sidebarWordmark.innerHTML=uiIcon(databaseIcon,'sidebar-database-icon')+'<span><strong>Eruditio</strong><small>Data Intelligence</small></span>';
+const sidebarBrand=document.querySelector('.sidebar .brand');
+if(sidebarBrand)sidebarBrand.replaceWith(sidebarWordmark);
+else document.querySelector('.sidebar')?.prepend(sidebarWordmark);
 const workspaceHeader=document.querySelector('.topbar');
 if(workspaceHeader){
   workspaceHeader.id='workspaceHeader';
   document.body.prepend(workspaceHeader);
-  const wordmark=document.createElement('div');
-  wordmark.className='workspace-wordmark';
-  wordmark.textContent='Eruditio Data Intelligence';
-  workspaceHeader.prepend(wordmark);
 }
 

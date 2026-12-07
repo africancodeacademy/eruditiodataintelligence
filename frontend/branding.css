@@ -1962,18 +1962,28 @@ html body.assistant-open #eruditioNavigation #sidebarAddRecord {
   left:16px!important; width:32px!important; bottom:48px!important; margin:0!important;
 }
 
-/* The full-width header sits above both navigation and workspace. */
+/* The workspace header aligns beside the full-height navigation panel. */
 html body #workspaceHeader {
-  position:relative!important; inset:auto!important; width:100%!important;
-  height:78px!important; z-index:45!important; margin:0!important;
-  padding:0 28px 0 0!important; display:flex!important; gap:24px!important;
+  position:relative!important; inset:auto!important; width:calc(100% - 225px)!important;
+  height:78px!important; z-index:45!important; margin:0 0 0 225px!important;
+  padding:0 28px!important; display:flex!important; gap:24px!important;
   background:#fff!important; border-bottom:1px solid #eaecf0!important;
 }
-#workspaceHeader .workspace-wordmark {
-  width:250px; flex:0 0 250px; align-self:stretch; display:flex;
-  align-items:center; padding:0 25px; color:#111827;
-  font:600 16px/1.4 Inter,sans-serif;
+html body #eruditioNavigation .sidebar-wordmark {
+  display:flex; align-items:center; gap:10px; flex:0 0 78px;
+  min-height:78px; width:calc(100% + 32px); margin:0 -16px 10px;
+  padding:0 23px; border-bottom:1px solid #eaecf0; color:#111827;
 }
+#eruditioNavigation .sidebar-database-icon { width:25px; height:25px; flex:0 0 25px; color:#176b53; }
+#eruditioNavigation .sidebar-wordmark > span { min-width:0; }
+#eruditioNavigation .sidebar-wordmark strong { display:block; font:600 14px/19px Inter,sans-serif; }
+#eruditioNavigation .sidebar-wordmark small { display:block; margin-top:1px; font:400 11px/16px Inter,sans-serif; white-space:nowrap; }
+html body.assistant-open #workspaceHeader { margin-left:64px!important; width:calc(100% - 64px)!important; }
+html body.assistant-open #eruditioNavigation .sidebar-wordmark {
+  width:calc(100% + 16px); margin-left:-8px; margin-right:-8px;
+  padding:0; justify-content:center;
+}
+html body.assistant-open #eruditioNavigation .sidebar-wordmark > span { display:none; }
 #workspaceHeader .breadcrumbs { flex:1; min-width:0; }
 #workspaceHeader .top-actions { margin-left:auto; flex-shrink:0; }
 #workspaceHeader .mobile-brand-logo { display:none!important; }
@@ -2034,11 +2044,10 @@ html body.assistant-open #eruditioNavigation#eruditioNavigation nav a > span:not
   display:none!important;
 }
 html body.assistant-open main.app-shell { margin-left:64px!important; }
-#eruditioNavigation#eruditioNavigation { top:78px!important; bottom:0!important; padding-top:10px!important; }
+#eruditioNavigation#eruditioNavigation { top:0!important; bottom:0!important; padding-top:0!important; }
 html body main.app-shell { padding-top:0!important; margin-left:225px!important; }
 @media(max-width:760px) {
   html body #workspaceHeader { padding-right:12px!important; gap:8px!important; }
-  #workspaceHeader .workspace-wordmark { width:auto; flex:1; padding-left:20px; }
 }
 
 /* Import screen: use a clean white surface with high-contrast text. */
