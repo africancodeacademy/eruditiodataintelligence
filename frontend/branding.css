@@ -1799,7 +1799,10 @@ html body .sidebar nav a:first-letter {
 #eruditioNavigation#eruditioNavigation {
   width:225px!important; padding:0 16px!important; background:#fff!important;
   border-right:1px solid #eee!important; overflow-y:auto!important;
+  scrollbar-width:none;
+  -ms-overflow-style:none;
 }
+#eruditioNavigation#eruditioNavigation::-webkit-scrollbar { display:none; }
 #eruditioNavigation#eruditioNavigation nav {
   display:flex!important; flex-direction:column!important; align-items:stretch!important;
   width:100%!important; margin:0!important; padding:0!important; gap:0!important;
@@ -2172,15 +2175,15 @@ html body.assistant-open #eruditioNavigation #sidebarAddRecord {
   position:static!important;
   inset:auto!important;
   display:block!important;
-  width:100%!important;
+  width:calc(100% - 14px)!important;
   height:auto!important;
-  min-height:44px!important;
-  margin:18px 0 16px!important;
-  padding:12px 17px!important;
+  min-height:34px!important;
+  margin:10px 7px 12px!important;
+  padding:7px 12px!important;
   border-radius:8px!important;
   background:#c8202f!important;
   color:#fff!important;
-  font:700 14px/20px Inter,sans-serif!important;
+  font:700 12px/18px Inter,sans-serif!important;
 }
 html body #eruditioNavigation #sidebarAddRecord:hover,
 html body.assistant-open #eruditioNavigation #sidebarAddRecord:hover { background:#a91926!important; color:#fff!important; }
@@ -2453,22 +2456,22 @@ html body #eruditioNavigation#eruditioNavigation nav {
   flex:0 0 auto!important;
 }
 html body #eruditioNavigation#eruditioNavigation nav a {
-  height:36px!important;
-  min-height:36px!important;
-  flex:0 0 36px!important;
+  height:30px!important;
+  min-height:30px!important;
+  flex:0 0 30px!important;
   padding:0 7px!important;
   gap:10px!important;
-  font-size:14px!important;
+  font-size:13px!important;
   line-height:18px!important;
 }
 html body #eruditioNavigation#eruditioNavigation nav a :is(svg,.ui-icon,.assistant-icon) {
-  width:16px!important;
-  height:16px!important;
-  min-width:16px!important;
-  flex-basis:16px!important;
+  width:15px!important;
+  height:15px!important;
+  min-width:15px!important;
+  flex-basis:15px!important;
 }
 html body #eruditioNavigation#eruditioNavigation nav a > span:not(.ui-icon):not(.assistant-icon) {
-  font-size:14px!important;
+  font-size:13px!important;
 }
 body.role-data-capturer #sidebarAddRecord { display:none!important; }
 
