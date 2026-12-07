@@ -173,11 +173,13 @@ HEADER_ALIASES = {
     "registernumber": "register_number", "regno": "register_number",
     "sessionnumber": "session_number", "sessionno": "session_number",
     "facilitator": "facilitator_name", "facilitatorfullname": "facilitator_name",
+    "facilitatornamesurname": "facilitator_name",
     "learnersnameandsurname": "learner_name", "learnerfullname": "learner_name",
     "fullname": "learner_name", "fullnames": "learner_name",
     "nameandsurname": "learner_name", "namesandsurname": "learner_name",
     "namesurname": "learner_name", "namessurname": "learner_name",
     "learnernameandsurname": "learner_name", "learnernamesandsurname": "learner_name",
+    "learnernamesurname": "learner_name",
     "name": "learner_name", "names": "learner_name", "firstname": "learner_name",
     "firstnames": "learner_name", "learnernames": "learner_name",
     "surname": "learner_surname", "lastname": "learner_surname",
@@ -187,6 +189,9 @@ HEADER_ALIASES = {
     "contactno": "contact_number", "phonenumber": "contact_number",
     "bankaccount": "bank_account", "bankacc": "bank_account",
     "incomemonthly": "income_band", "incomepermonth": "income_band",
+    "incomepermonthzeroto0r20833permonthmorethanr20833permonth": "income_band",
+    "percent": "pre_assessment_percent", "percent1": "post_assessment_percent",
+    "percent2": "overall_impression_percent",
     "employment": "employment_status", "employmentstatus": "employment_status",
     "preassessmentmark": "pre_assessment", "preassessmentscore": "pre_assessment",
     "postassessmentmark": "post_assessment", "postassessmentscore": "post_assessment",
@@ -624,7 +629,7 @@ def insert_import_records(conn, import_id: str, items: list[dict]) -> list[dict]
 def process_import(import_id: str, payload: bytes, filename: str, dataset_id: str = "default", mapping: dict[str, str] | None = None):
     try:
         set_import_progress(import_id, "reading")
-        df = pd.read_excel(io.BytesIO(payload))
+        df = read_workbook(payload, headers_only=False, mapping=mapping)
         header_map = {}
         column_map = {}
         seen_headers = {}
@@ -641,7 +646,7 @@ def process_import(import_id: str, payload: bytes, filename: str, dataset_id: st
         total = len(df)
         valid, rejected, errors = [], [], []
         set_import_progress(import_id, "checking", 0, total)
-        for idx, row in df.iterrows():
+        for processed, (idx, row) in enumerate(df.iterrows(), 1):
             if CANCEL_FLAGS.get(import_id, threading.Event()).is_set():
                 with db() as conn:
                     conn.execute(
@@ -652,6 +657,9 @@ def process_import(import_id: str, payload: bytes, filename: str, dataset_id: st
             original = row.to_dict()
             raw_input_item = {k: (None if pd.isna(v) else v) for k, v in original.items()}
             item = {k: (None if pd.isna(v) else str(v).strip()) for k, v in original.items()}
+            for column in df.attrs.get("excel_percentage_cells", {}).get(idx, []):
+                key = column_map[column]
+                item[key] = original[key] * 100
             row_errors = []
             item = clean_record(item)
             for field in ("gender", "urban_rural", "bank_account", "employment_status"):
@@ -683,7 +691,6 @@ def process_import(import_id: str, payload: bytes, filename: str, dataset_id: st
                 item["validation_errors"] = " | ".join(f"{f}: {m}" for f, m in row_errors)
                 rejected.append(item)
             else: valid.append(item)
-            processed = idx + 1
             if processed % 25 == 0 or processed == total:
                 set_import_progress(import_id, "checking", processed, total)
         set_import_progress(import_id, "saving", total, total)
@@ -868,9 +875,41 @@ def reset_local_data(dataset_id: str = "default"):
         conn.execute("DELETE FROM imports WHERE dataset_id=?", (dataset_id,))
     return {"status": "reset", "records": 0, "errors": 0, "imports": 0}
 
-def read_workbook(payload: bytes):
+def read_workbook(payload: bytes, *, headers_only: bool = True, mapping: dict[str, str] | None = None):
     try:
-        return pd.read_excel(io.BytesIO(payload), nrows=0)
+        frame = pd.read_excel(io.BytesIO(payload), nrows=0)
+        if headers_only:
+            return frame
+        from openpyxl import load_workbook
+
+        # Stream sparse sheets without retaining their formatted, empty rows.
+        # Keep pandas' duplicate-header names identical in preview and import.
+        workbook = load_workbook(io.BytesIO(payload), read_only=True, data_only=True)
+        try:
+            sheet = workbook.worksheets[0]
+            sheet.reset_dimensions()
+            percent_columns = {
+                position for position, column in enumerate(frame.columns)
+                if mapped_column(str(column), mapping) in {
+                    "pre_assessment_percent", "post_assessment_percent", "overall_impression_percent",
+                }
+            }
+            values, source_rows, percentage_cells = [], [], {}
+            for source_row, cells in enumerate(sheet.iter_rows(min_row=2, max_col=len(frame.columns)), 2):
+                row = [cell.value for cell in cells]
+                if all(value is None or (isinstance(value, str) and not value.strip()) for value in row):
+                    continue
+                for position in percent_columns:
+                    cell = cells[position]
+                    if isinstance(cell.value, (int, float)) and not isinstance(cell.value, bool) and "%" in cell.number_format:
+                        percentage_cells.setdefault(source_row - 2, []).append(frame.columns[position])
+                values.append(row)
+                source_rows.append(source_row - 2)
+            frame = pd.DataFrame(values, columns=frame.columns, index=source_rows, dtype=object)
+            frame.attrs["excel_percentage_cells"] = percentage_cells
+            return frame
+        finally:
+            workbook.close()
     except (ValueError, KeyError, OSError, ImportError) as exc:
         raise HTTPException(422, f"Could not read workbook: {exc}") from exc
 

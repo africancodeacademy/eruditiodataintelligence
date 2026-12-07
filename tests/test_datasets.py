@@ -216,6 +216,84 @@ class DatasetTests(unittest.TestCase):
             with self.subTest(field=field):
                 self.assertEqual(row[field], value)
 
+    def test_consolidated_workbook_headings_percentages_and_sparse_rows(self):
+        from openpyxl import Workbook
+
+        headers = [
+            "NO", "SUPPLIER_NAME", "DATE", "REGISTER_NUMBER", "SESSION_NR", "FILE_CODE",
+            "FACILITATOR_NAME_SURNAME", "VENUE", "PROVINCE", "MUNICIPALITY", "VILLAGE/TOWN",
+            "URBAN/RURAL", "LEARNER_NAME_SURNAME", "ID_Number", "DATE_OF_BIRTH", "AGE",
+            "GENDER", "ETHNIC_GROUP", "CONTACT_NUMBER", "BANK_ACC",
+            "Income per month\nZero_to_0R20,833_per_month_More_than_R20,833_per_month",
+            "Employment_Status", "PRE_ASSESSMENT", "Percent", "POST_ASSESSMENT", "Percent",
+            "Overall _Impression", "Percent", "SHEETS_MATCHING_REGISTER", "Sectors ",
+            "Section_1_(out of 25)", " Section_2_(out of 4)", "Section_2.4_Debt", "Section_3_(out of 25)",
+        ]
+        values = [
+            1, "Eruditio", "09/04/2026", 1, "FS-PB-001", "FS-PB-001", "Anne Marie Jones",
+            "Test venue", "Free State", "Test municipality", "Test town", "Rural", "Mary Jane Smith",
+            "0402210518088", "2004-02-21", 22, "Female", "African", "0791234567", "Yes",
+            "Zero to R20833 per month", "Employed-Full time", 9, .5625, 14, .875, 5, 1, 1,
+            "Personal Banking", 21, 1, "N/A", 11,
+        ]
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.append(headers)
+        sheet.append(values)
+        for position in (24, 26, 28):
+            sheet.cell(2, position).number_format = "0.00%"
+        # A later row uses ordinary numbers, which must not be scaled.
+        for position, value in enumerate(values, 1):
+            sheet.cell(1223, position, value)
+        sheet.cell(1223, 1, 2)
+        sheet.cell(1223, 14, "0309100627087")
+        sheet.cell(1223, 24, 56.25)
+        sheet.cell(1223, 26, 87.5)
+        sheet.cell(1223, 28, 100)
+        sheet.cell(1224, 13, "   ")
+        # A rejected row must still report its actual Excel row number.
+        sheet.cell(1225, 13, "Missing required fields")
+        sheet.cell(1048560, 63).number_format = "0.00"
+        stream = io.BytesIO()
+        workbook.save(stream)
+        payload = stream.getvalue()
+        preview = asyncio.run(main.preview_import(UploadFile(filename="consolidated.xlsx", file=io.BytesIO(payload))))
+        expected = {
+            "FACILITATOR_NAME_SURNAME": "facilitator_name", "LEARNER_NAME_SURNAME": "learner_name",
+            headers[20]: "income_band", "Percent": "pre_assessment_percent",
+            "Percent.1": "post_assessment_percent", "Percent.2": "overall_impression_percent",
+        }
+        for source, target in expected.items():
+            self.assertEqual(preview["suggested"][source], target)
+        main.validate_mapping(preview["columns"], preview["suggested"])
+
+        async def run():
+            tasks = BackgroundTasks()
+            result = await main.upload(tasks, UploadFile(filename="consolidated.xlsx", file=io.BytesIO(payload)),
+                                       self.other, json.dumps(preview["suggested"]))
+            await tasks()
+            return result
+
+        imported = asyncio.run(run())
+        detail = main.import_detail(imported["id"], self.other)
+        self.assertEqual(detail["status"], "completed")
+        self.assertEqual((detail["total_rows"], detail["processed_rows"], detail["rejected_rows"]), (3, 3, 1))
+        rows = [row for row in self.rows(self.other) if row["validation_status"] != "rejected"]
+        self.assertEqual(len(rows), 2)
+        for row in rows:
+            self.assertEqual((row["learner_name"], row["learner_surname"]), ("Mary Jane", "Smith"))
+            self.assertEqual((row["facilitator_name"], row["facilitator_surname"]), ("Anne Marie", "Jones"))
+            self.assertEqual(row["income_band"], "Zero to R20,833 per month")
+            self.assertEqual([row[field] for field in ("pre_assessment_percent", "post_assessment_percent", "overall_impression_percent")],
+                             [56.25, 87.5, 100])
+            self.assertEqual(row["section_1_out_of_25"], 21)
+            self.assertEqual(row["section_3_out_of_25"], 11)
+        self.assertEqual(json.loads(rows[0]["raw_json"])["post_assessment_percent"], .875)
+        with main.db() as conn:
+            errors = conn.execute("SELECT row_number FROM errors WHERE import_id=?", (imported["id"],)).fetchall()
+        self.assertTrue(errors)
+        self.assertEqual({row[0] for row in errors}, {1225})
+
     def test_clear_import_history_preserves_records_and_active_imports(self):
         completed = self.upload("default")
         other_dataset_import = self.upload(self.other)
