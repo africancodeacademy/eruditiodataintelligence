@@ -2446,10 +2446,11 @@ html body #utilityModal .capturer-create .primary-btn:hover { background:#1558b0
 }
 @media(max-width:700px){html body #utilityModal .capturer-create{grid-template-columns:1fr}}
 
-/* Compact navigation so every item clears the fixed bottom action row. */
+/* Keep navigation and its action in one scrolling column. */
 html body #eruditioNavigation#eruditioNavigation nav {
   gap:0!important;
-  padding-bottom:104px!important;
+  padding-bottom:0!important;
+  flex:0 0 auto!important;
 }
 html body #eruditioNavigation#eruditioNavigation nav a {
   height:36px!important;
@@ -2468,15 +2469,6 @@ html body #eruditioNavigation#eruditioNavigation nav a :is(svg,.ui-icon,.assista
 }
 html body #eruditioNavigation#eruditioNavigation nav a > span:not(.ui-icon):not(.assistant-icon) {
   font-size:14px!important;
-}
-html body #eruditioNavigation #sidebarAddRecord,
-html body.assistant-open #eruditioNavigation #sidebarAddRecord {
-  position:fixed!important;
-  left:16px!important;
-  bottom:48px!important;
-  width:193px!important;
-  margin:0!important;
-  z-index:14!important;
 }
 body.role-data-capturer #sidebarAddRecord { display:none!important; }
 
