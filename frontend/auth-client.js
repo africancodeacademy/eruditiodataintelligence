@@ -7,6 +7,13 @@ window.authReady = (async () => {
   if (!response.ok) { document.body.classList.remove('auth-pending'); return; }
   const { user } = await response.json();
   window.authUser = user;
+  const sendHeartbeat = async () => {
+    if (document.visibilityState !== 'visible') return;
+    try { await fetch('/auth/heartbeat', {method:'POST'}); } catch { /* Retry at the next heartbeat. */ }
+  };
+  sendHeartbeat();
+  setInterval(sendHeartbeat, 60000);
+  document.addEventListener('visibilitychange', sendHeartbeat);
   document.body.classList.add(`role-${String(user.role || 'user').replaceAll('_', '-')}`);
   document.dispatchEvent(new CustomEvent('authuserchange', { detail: { user } }));
   const name = user.display_name || user.email;
@@ -224,7 +231,41 @@ window.authReady = (async () => {
         body.innerHTML = '<p>Loading administrators…</p>';
         modal.classList.remove('hidden');
         try {
-          body.innerHTML = `<p>Administrators have full access to datasets and account management.</p><form id="adminCreateForm" class="dataset-builder"><label>Full name<input name="display_name" required minlength="2" maxlength="100" autocomplete="name"></label><label>Email address<input name="email" type="email" required maxlength="254" autocomplete="email"></label><label>Password<input name="password" type="password" required minlength="14" maxlength="256" autocomplete="new-password"><small>At least 14 characters</small></label><button class="primary-btn" type="submit">Create administrator</button><p role="status" id="adminCreateStatus"></p></form>`;
+          body.innerHTML = `<p>Administrators have full access to datasets and account management.</p><div class="administrator-columns"><section class="administrator-create"><h3>Add administrator</h3><form id="adminCreateForm" class="dataset-builder"><label>Full name<input name="display_name" required minlength="2" maxlength="100" autocomplete="name"></label><label>Email address<input name="email" type="email" required maxlength="254" autocomplete="email"></label><label>Password<input name="password" type="password" required minlength="14" maxlength="256" autocomplete="new-password"><small>At least 14 characters</small></label><button class="primary-btn" type="submit">Create administrator</button><p role="status" id="adminCreateStatus"></p></form></section><section class="administrator-directory" aria-labelledby="administratorListTitle"><h3 id="administratorListTitle">Administrators</h3><p class="administrator-presence-note">Online means active in the last 3 minutes. Times are shown in South African time.</p><p id="administratorListStatus" role="status"></p><div id="administratorList"></div></section></div>`;
+          const list = body.querySelector('#administratorList');
+          const listStatus = body.querySelector('#administratorListStatus');
+          const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
+          const lastSeen = value => {
+            if (!value) return 'Never signed in';
+            const date = new Date(value);
+            return Number.isNaN(date.getTime()) ? 'Not recorded' : date.toLocaleString('en-ZA', {timeZone:'Africa/Johannesburg',day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'});
+          };
+          let refreshing = false;
+          const refreshAdministrators = async () => {
+            if (refreshing || !list.isConnected || modal.classList.contains('hidden')) return;
+            refreshing = true;
+            try {
+              const response = await fetch('/auth/users', {cache:'no-store'});
+              const users = await response.json();
+              if (!response.ok) throw Error(typeof users.detail === 'string' ? users.detail : 'Could not load administrators.');
+              if (!list.isConnected) return;
+              const administrators = users.filter(account => account.role === 'admin');
+              body.querySelector('#administratorListTitle').textContent = `Administrators (${administrators.length})`;
+              list.innerHTML = administrators.map(account => {
+                const available = account.presence_available !== false;
+                const state = !account.active ? 'Inactive' : !available ? 'Status unavailable' : account.is_online ? 'Online' : 'Offline';
+                return `<article class="administrator-entry"><div class="administrator-entry-heading"><strong>${escape(account.display_name)}</strong><span class="administrator-presence ${account.is_online ? 'is-online' : ''}"><i aria-hidden="true"></i>${state}</span></div><p class="administrator-email">${escape(account.email)}</p><small>Last online: ${escape(available ? lastSeen(account.last_seen_at) : 'Not recorded')}</small></article>`;
+              }).join('') || '<p>No administrators found.</p>';
+              listStatus.textContent = '';
+            } catch (error) { if (list.isConnected) listStatus.textContent = error.message; }
+            finally { refreshing = false; }
+          };
+          listStatus.textContent = 'Loading administrators…';
+          refreshAdministrators();
+          const presenceTimer = setInterval(() => {
+            if (!list.isConnected || modal.classList.contains('hidden')) { clearInterval(presenceTimer); return; }
+            if (document.visibilityState === 'visible') refreshAdministrators();
+          }, 30000);
           const form = body.querySelector('#adminCreateForm');
           form.onsubmit = async submitEvent => {
             submitEvent.preventDefault();
@@ -239,6 +280,7 @@ window.authReady = (async () => {
               if (!result.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Could not create administrator.');
               form.reset();
               status.textContent = 'Administrator created. They can now sign in.';
+              await refreshAdministrators();
             } catch (error) { status.textContent = error.message; }
             finally { button.disabled = false; }
           };

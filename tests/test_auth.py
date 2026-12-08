@@ -1,6 +1,7 @@
 import importlib
 import os
 import sqlite3
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi import FastAPI
@@ -178,6 +179,63 @@ def test_admin_can_create_another_admin(tmp_path, monkeypatch):
     client.post('/auth/logout')
     assert client.post('/auth/login', json={**initial, 'email': 'capturer@example.com'}).status_code == 200
     assert client.post('/auth/admins', json={**new, 'email': 'third@example.com'}).status_code == 403
+    assert client.get('/auth/users').status_code == 403
+
+def test_administrator_presence_expires_refreshes_and_clears_on_logout(tmp_path, monkeypatch):
+    now = datetime(2026, 12, 8, 10, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr(auth, "_utcnow", lambda: now)
+    client = auth_client(tmp_path, monkeypatch)
+    first = {"display_name": "First Admin", "email": "first@example.com", "password": "a-secure-test-password"}
+    second = {"display_name": "Second Admin", "email": "second@example.com", "password": "another-secure-password"}
+    assert client.post('/auth/heartbeat').status_code == 401
+    assert client.get('/auth/users').status_code == 403
+    assert client.post('/auth/setup', json=first).status_code == 201
+    assert client.post('/auth/login', json=first).status_code == 200
+    assert client.post('/auth/admins', json=second).status_code == 201
+
+    users = {item['email']: item for item in client.get('/auth/users').json()}
+    assert users[first['email']]['is_online'] is True
+    assert users[first['email']]['last_seen_at'] == now.isoformat()
+    assert users[second['email']]['is_online'] is False
+    assert users[second['email']]['last_seen_at'] is None
+    assert 'has_session' not in users[first['email']]
+    assert 'password_hash' not in users[first['email']]
+
+    now += timedelta(minutes=4)
+    users = {item['email']: item for item in client.get('/auth/users').json()}
+    assert users[first['email']]['is_online'] is False
+    heartbeat = client.post('/auth/heartbeat')
+    assert heartbeat.status_code == 200
+    assert heartbeat.json()['last_seen_at'] == now.isoformat()
+    assert client.get('/auth/users').json()[0]['is_online'] is True
+
+    observer = TestClient(client.app)
+    assert observer.post('/auth/login', json=second).status_code == 200
+    now += timedelta(seconds=30)
+    assert client.post('/auth/logout').status_code == 200
+    users = {item['email']: item for item in observer.get('/auth/users').json()}
+    assert users[first['email']]['is_online'] is False
+    assert users[first['email']]['last_seen_at'] == now.isoformat()
+    assert users[second['email']]['is_online'] is True
+    with sqlite3.connect(tmp_path / 'auth.db') as conn:
+        conn.execute("UPDATE auth_sessions SET expires_at=?", ((now - timedelta(seconds=1)).isoformat(),))
+    assert observer.post('/auth/heartbeat').status_code == 401
+
+
+def test_presence_is_unavailable_until_hosted_migration_is_applied(tmp_path, monkeypatch):
+    client = auth_client(tmp_path, monkeypatch)
+    account = {"display_name": "Admin", "email": "admin@example.com", "password": "a-secure-test-password"}
+    assert client.post('/auth/setup', json=account).status_code == 201
+    assert client.post('/auth/login', json=account).status_code == 200
+    with sqlite3.connect(tmp_path / 'auth.db') as conn:
+        conn.execute("ALTER TABLE users DROP COLUMN last_seen_at")
+    assert client.post('/auth/heartbeat').json()['status'] == 'unavailable'
+    listed = client.get('/auth/users').json()[0]
+    assert listed['presence_available'] is False
+    assert listed['is_online'] is False
+    assert client.post('/auth/logout').status_code == 200
+    assert client.post('/auth/login', json=account).status_code == 200
+
 
 def test_admin_updates_own_account(tmp_path, monkeypatch):
     client = auth_client(tmp_path, monkeypatch)

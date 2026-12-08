@@ -16,10 +16,11 @@ from typing import Callable
 from fastapi import HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
-from backend.database import is_postgres
+from backend.database import columns as database_columns, is_postgres
 
 SESSION_COOKIE = "eruditio_session"
 SESSION_HOURS = 12
+ONLINE_WINDOW = timedelta(minutes=3)
 PBKDF2_ITERATIONS = 600_000
 _attempt_lock = threading.Lock()
 _attempts: dict[str, list[float]] = {}
@@ -121,6 +122,9 @@ def initialize(conn: sqlite3.Connection) -> None:
             CREATE INDEX IF NOT EXISTS idx_auth_sessions_expiry ON auth_sessions(expires_at);
         """)
         user_columns = {row[1] for row in conn.execute("PRAGMA table_info(users)")}
+        if "last_seen_at" not in user_columns:
+            conn.execute("ALTER TABLE users ADD COLUMN last_seen_at TEXT")
+            conn.execute("UPDATE users SET last_seen_at=last_login_at")
         if "assigned_dataset_id" not in user_columns:
             conn.execute("ALTER TABLE users ADD COLUMN assigned_dataset_id TEXT")
         if "profile_image" not in user_columns:
@@ -290,6 +294,8 @@ def register(app, db: Callable[[], sqlite3.Connection], frontend_dir) -> None:
             conn.execute("DELETE FROM auth_sessions WHERE expires_at<=?", (now.isoformat(),))
             conn.execute("INSERT INTO auth_sessions(token_hash,user_id,expires_at,created_at) VALUES (?,?,?,?)", (_token_hash(token), row["id"], (now + timedelta(hours=SESSION_HOURS)).isoformat(), now.isoformat()))
             conn.execute("UPDATE users SET last_login_at=? WHERE id=?", (now.isoformat(), row["id"]))
+            if "last_seen_at" in database_columns(conn, "users"):
+                conn.execute("UPDATE users SET last_seen_at=? WHERE id=?", (now.isoformat(), row["id"]))
         _clear_failures(key)
         response = JSONResponse({"user": {"email": row["email"], "display_name": row["display_name"], "role": row["role"], "is_superuser": bool(row["is_superuser"])}})
         response.set_cookie(SESSION_COOKIE, token, max_age=SESSION_HOURS * 3600, httponly=True, secure=secure_cookie, samesite="strict", path="/")
@@ -300,10 +306,29 @@ def register(app, db: Callable[[], sqlite3.Connection], frontend_dir) -> None:
         token = request.cookies.get(SESSION_COOKIE)
         if token:
             with db() as conn:
+                if "last_seen_at" in database_columns(conn, "users"):
+                    now = _utcnow().isoformat()
+                    conn.execute(
+                        "UPDATE users SET last_seen_at=? WHERE id IN "
+                        "(SELECT user_id FROM auth_sessions WHERE token_hash=? AND expires_at>?)",
+                        (now, _token_hash(token), now),
+                    )
                 conn.execute("DELETE FROM auth_sessions WHERE token_hash=?", (_token_hash(token),))
         response = JSONResponse({"status": "signed_out"})
         response.delete_cookie(SESSION_COOKIE, path="/", secure=secure_cookie, httponly=True, samesite="strict")
         return response
+
+    @app.post("/auth/heartbeat")
+    def heartbeat(request: Request):
+        user = current_user(request)
+        if not user:
+            raise HTTPException(401, "Authentication required")
+        with db() as conn:
+            if "last_seen_at" not in database_columns(conn, "users"):
+                return {"status": "unavailable"}
+            now = _utcnow().isoformat()
+            conn.execute("UPDATE users SET last_seen_at=? WHERE id=?", (now, user["id"]))
+        return {"status": "online", "last_seen_at": now}
 
     @app.get("/auth/me")
     def me(request: Request):
@@ -365,10 +390,20 @@ def register(app, db: Callable[[], sqlite3.Connection], frontend_dir) -> None:
         if not user or user["role"] != "admin":
             raise HTTPException(403, "Administrator access required")
         with db() as conn:
+            presence_available = "last_seen_at" in database_columns(conn, "users")
+            last_seen_field = "u.last_seen_at" if presence_available else "NULL"
+            now = _utcnow()
             users = [dict(row) for row in conn.execute(
-                "SELECT id,email,display_name,role,active,is_superuser,assigned_dataset_id,created_at,last_login_at FROM users ORDER BY display_name,email"
+                "SELECT u.id,u.email,u.display_name,u.role,u.active,u.is_superuser,u.assigned_dataset_id,u.created_at,u.last_login_at,"
+                f"{last_seen_field} AS last_seen_at, "
+                "EXISTS(SELECT 1 FROM auth_sessions s WHERE s.user_id=u.id AND s.expires_at>?) AS has_session "
+                "FROM users u ORDER BY u.display_name,u.email", (now.isoformat(),),
             )]
             for item in users:
+                has_session = item.pop("has_session")
+                item["presence_available"] = presence_available
+                item["is_online"] = bool(item["active"] and has_session and item["last_seen_at"]
+                                         and item["last_seen_at"] >= (now - ONLINE_WINDOW).isoformat())
                 item["is_superuser"] = bool(item["is_superuser"])
                 item["assigned_dataset_ids"] = [row[0] for row in conn.execute(
                     "SELECT dataset_id FROM user_datasets WHERE user_id=? ORDER BY dataset_id", (item["id"],)

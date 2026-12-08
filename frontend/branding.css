@@ -2613,6 +2613,31 @@ html body.assistant-open #eruditioNavigation #sidebarAddRecord {
   display: none !important;
 }
 
+/* Administrator creation and directory share equal columns. */
+html body #utilityModal .administrator-columns {
+  display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:32px; margin-top:22px;
+}
+html body #utilityModal .administrator-columns > section { min-width:0; }
+html body #utilityModal .administrator-columns h3 { margin:0 0 18px; color:#101828; font-size:17px; }
+html body #utilityModal .administrator-directory { border-left:1px solid #eaecf0; padding-left:32px; }
+html body #utilityModal .administrator-presence-note { margin:0 0 16px; color:#667085; font:400 12px/18px Inter,sans-serif; }
+html body #utilityModal .administrator-entry { padding:16px 0; border-bottom:1px solid #eaecf0; }
+html body #utilityModal .administrator-entry:first-child { padding-top:0; }
+html body #utilityModal .administrator-entry-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+html body #utilityModal .administrator-entry-heading strong { color:#101828; font-size:14px; overflow-wrap:anywhere; }
+html body #utilityModal .administrator-presence { display:inline-flex; align-items:center; gap:6px; flex-shrink:0; color:#667085; font:500 11px/18px Inter,sans-serif; }
+html body #utilityModal .administrator-presence i { display:block; width:7px; height:7px; border-radius:50%; background:#98a2b3; }
+html body #utilityModal .administrator-presence.is-online { color:#027a48; }
+html body #utilityModal .administrator-presence.is-online i { background:#12b76a; }
+html body #utilityModal .administrator-entry .administrator-email { margin:5px 0 8px; color:#475467; font-size:13px; overflow-wrap:anywhere; }
+html body #utilityModal .administrator-entry small { color:#667085; font-size:12px; }
+html body #utilityModal #administratorListStatus { color:#b42318; font-size:13px; }
+html body #utilityModal #administratorListStatus:empty { display:none; }
+@media(max-width:760px) {
+  html body #utilityModal .administrator-columns { grid-template-columns:minmax(0,1fr); gap:24px; }
+  html body #utilityModal .administrator-directory { border-left:0; border-top:1px solid #eaecf0; padding:24px 0 0; }
+}
+
 #exportBtn { transition: background-color .18s ease, box-shadow .18s ease, transform .18s ease; }
 #exportBtn:not(:disabled):active { transform: scale(.96); background: #edf5f1; box-shadow: 0 0 0 3px #176b5314; }
 #exportBtn[aria-busy="true"] { display: inline-flex; align-items: center; gap: 8px; cursor: wait; opacity: .8; }
