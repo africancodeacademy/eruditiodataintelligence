@@ -412,6 +412,26 @@ def register(app, db: Callable[[], sqlite3.Connection], frontend_dir) -> None:
                     item["assigned_dataset_ids"] = [item["assigned_dataset_id"]]
             return users
 
+    @app.delete("/auth/admins/{user_id}")
+    def delete_admin(user_id: int, request: Request):
+        user = current_user(request)
+        if not user or user["role"] != "admin" or not user.get("is_superuser"):
+            raise HTTPException(403, "Only the protected account owner can delete administrators")
+        with db() as conn:
+            target = conn.execute(
+                "SELECT id,is_superuser FROM users WHERE id=? AND role='admin'", (user_id,)
+            ).fetchone()
+            if not target:
+                raise HTTPException(404, "Administrator not found")
+            if target["is_superuser"] or target["id"] == user["id"]:
+                raise HTTPException(403, "The protected account cannot be deleted")
+            # Revoke access explicitly, including databases without cascading FKs.
+            # Keep record ownership IDs and stored dataset records intact.
+            conn.execute("DELETE FROM auth_sessions WHERE user_id=?", (user_id,))
+            conn.execute("DELETE FROM user_datasets WHERE user_id=?", (user_id,))
+            conn.execute("DELETE FROM users WHERE id=? AND is_superuser=FALSE", (user_id,))
+        return {"deleted": True, "id": user_id}
+
     @app.post("/auth/admins", status_code=201)
     def create_admin(payload: SetupRequest, request: Request):
         user = current_user(request)

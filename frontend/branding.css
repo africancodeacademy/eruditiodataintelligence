@@ -2678,6 +2678,13 @@ html body #utilityModal .administrator-entry .administrator-email { margin:5px 0
 html body #utilityModal .administrator-entry small { color:#667085; font-size:12px; }
 html body #utilityModal #administratorListStatus { color:#b42318; font-size:13px; }
 html body #utilityModal #administratorListStatus:empty { display:none; }
+/* Use black for administrator details and supporting instructions. */
+html body #utilityModal .modal-card:has(#adminCreateForm),
+html body #utilityModal .modal-card:has(#adminCreateForm) :is(p,label,small,h2,h3,strong,.section-label),
+html body #utilityModal .administrator-presence:not(.is-online) { color:#000!important; }
+html body #utilityModal .administrator-delete {
+  display:block; margin-top:10px; padding:0; color:#b42318; font-size:12px;
+}
 @media(max-width:760px) {
   html body #utilityModal#utilityModal .modal-card:has(#adminCreateForm) { padding:22px 20px!important; }
   html body #utilityModal .modal-card:has(#adminCreateForm) > :is(.section-label,h2),

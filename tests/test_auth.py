@@ -75,6 +75,48 @@ def test_initial_admin_is_protected_from_deletion(tmp_path, monkeypatch):
             conn.execute("DELETE FROM users WHERE email=?", ("super@example.com",))
 
 
+def test_only_owner_can_delete_admins_and_sessions_are_revoked(tmp_path, monkeypatch):
+    client = auth_client(tmp_path, monkeypatch)
+    owner = {"display_name": "Owner", "email": "owner@example.com", "password": "owner-secure-password"}
+    other = {"display_name": "Other", "email": "other@example.com", "password": "other-secure-password"}
+    assert client.post("/auth/setup", json=owner).status_code == 201
+    assert client.post("/auth/login", json=owner).status_code == 200
+    owner_id = client.get("/auth/me").json()["user"]["id"]
+    other_id = client.post("/auth/admins", json=other).json()["id"]
+    assert client.post("/auth/login", json=other).status_code == 200
+    other_session = client.cookies.get(auth.SESSION_COOKIE)
+    assert client.delete(f"/auth/admins/{owner_id}").status_code == 403
+    assert client.delete(f"/auth/admins/{other_id}").status_code == 403
+    assert client.post("/auth/login", json=owner).status_code == 200
+    assert client.delete(f"/auth/admins/{owner_id}").status_code == 403
+    with sqlite3.connect(tmp_path / "auth.db") as conn:
+        conn.execute("INSERT INTO records(id,created_by_user_id,capture_status) VALUES (1,?,'submitted')", (other_id,))
+        conn.execute("INSERT INTO user_datasets(user_id,dataset_id) VALUES (?,'default')", (other_id,))
+    assert client.delete(f"/auth/admins/{other_id}").json() == {"deleted": True, "id": other_id}
+    assert all(user["id"] != other_id for user in client.get("/auth/users").json())
+    assert client.delete(f"/auth/admins/{other_id}").status_code == 404
+    with sqlite3.connect(tmp_path / "auth.db") as conn:
+        assert conn.execute("SELECT COUNT(*) FROM auth_sessions WHERE user_id=?", (other_id,)).fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM user_datasets WHERE user_id=?", (other_id,)).fetchone()[0] == 0
+        assert conn.execute("SELECT created_by_user_id FROM records WHERE id=1").fetchone()[0] == other_id
+    client.cookies.set(auth.SESSION_COOKIE, other_session)
+    assert client.get("/auth/me").status_code == 401
+    assert client.post("/auth/login", json=other).status_code == 401
+
+
+def test_capturer_and_anonymous_cannot_delete_administrators(tmp_path, monkeypatch):
+    client = auth_client(tmp_path, monkeypatch)
+    assert client.delete("/auth/admins/1").status_code == 403
+    owner = {"display_name": "Owner", "email": "owner@example.com", "password": "owner-secure-password"}
+    client.post("/auth/setup", json=owner)
+    client.post("/auth/login", json=owner)
+    created = client.post("/auth/users", json={"display_name": "Capturer", "email": "capturer@example.com", "password": "capturer-secure-password", "assigned_dataset_ids": ["default"]})
+    assert created.status_code == 201
+    assert client.delete(f"/auth/admins/{created.json()['id']}").status_code == 404
+    client.post("/auth/login", json={"email": "capturer@example.com", "password": "capturer-secure-password"})
+    assert client.delete("/auth/admins/1").status_code == 403
+
+
 def test_configured_admin_is_created_as_superuser(tmp_path, monkeypatch):
     monkeypatch.setenv("ADMIN_EMAIL", "configured@example.com")
     monkeypatch.setenv("ADMIN_PASSWORD", "configured-admin-password")

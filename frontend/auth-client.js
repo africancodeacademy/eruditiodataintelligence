@@ -254,7 +254,7 @@ window.authReady = (async () => {
               list.innerHTML = administrators.map(account => {
                 const available = account.presence_available !== false;
                 const state = !account.active ? 'Inactive' : !available ? 'Status unavailable' : account.is_online ? 'Online' : 'Offline';
-                return `<article class="administrator-entry"><div class="administrator-entry-heading"><strong>${escape(account.display_name)}</strong><span class="administrator-presence ${account.is_online ? 'is-online' : ''}"><i aria-hidden="true"></i>${state}</span></div><p class="administrator-email">${escape(account.email)}</p><small>Last online: ${escape(available ? lastSeen(account.last_seen_at) : 'Not recorded')}</small></article>`;
+                return `<article class="administrator-entry"><div class="administrator-entry-heading"><strong>${escape(account.display_name)}</strong><span class="administrator-presence ${account.is_online ? 'is-online' : ''}"><i aria-hidden="true"></i>${state}</span></div><p class="administrator-email">${escape(account.email)}</p><small>Last online: ${escape(available ? lastSeen(account.last_seen_at) : 'Not recorded')}</small>${user.is_superuser && !account.is_superuser && account.id !== user.id ? `<button type="button" class="text-link administrator-delete" data-admin-id="${escape(account.id)}" data-admin-name="${escape(account.display_name || account.email)}">Delete administrator</button>` : ''}</article>`;
               }).join('') || '<p>No administrators found.</p>';
               listStatus.textContent = '';
             } catch (error) { if (list.isConnected) listStatus.textContent = error.message; }
@@ -266,6 +266,23 @@ window.authReady = (async () => {
             if (!list.isConnected || modal.classList.contains('hidden')) { clearInterval(presenceTimer); return; }
             if (document.visibilityState === 'visible') refreshAdministrators();
           }, 30000);
+          list.addEventListener('click', async event => {
+            const button = event.target.closest('[data-admin-id]');
+            if (!button || button.disabled) return;
+            button.disabled = true;
+            try {
+              const message = `Delete administrator ${button.dataset.adminName}? Their access will be removed. Stored records will be kept.`;
+              const accepted = window.confirmActionInPage
+                ? await window.confirmActionInPage(message, 'Delete administrator')
+                : window.confirm(message);
+              if (!accepted) return;
+              const response = await fetch(`/auth/admins/${encodeURIComponent(button.dataset.adminId)}`, {method:'DELETE'});
+              const result = await response.json();
+              if (!response.ok) throw Error(typeof result.detail === 'string' ? result.detail : 'Could not delete administrator.');
+              await refreshAdministrators();
+            } catch (error) { listStatus.textContent = error.message; }
+            finally { button.disabled = false; }
+          });
           const form = body.querySelector('#adminCreateForm');
           form.onsubmit = async submitEvent => {
             submitEvent.preventDefault();
