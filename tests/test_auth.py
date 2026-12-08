@@ -309,8 +309,10 @@ def test_admin_profile_image_persists(tmp_path, monkeypatch):
     image = 'data:image/jpeg;base64,' + base64.b64encode(b'\xff\xd8\xfftest\xff\xd9').decode()
     assert client.put('/auth/profile-image', json={'image': image}).status_code == 200
     assert client.get('/auth/me').json()['user']['profile_image'] == image
+    assert client.get('/auth/users').json()[0]['profile_image'] == image
     client.post('/auth/logout')
     client.post('/auth/login', json=account)
     assert client.get('/auth/me').json()['user']['profile_image'] == image
     assert client.put('/auth/profile-image', json={'image': ''}).status_code == 200
     assert client.get('/auth/me').json()['user']['profile_image'] is None
+    assert client.get('/auth/users').json()[0]['profile_image'] is None

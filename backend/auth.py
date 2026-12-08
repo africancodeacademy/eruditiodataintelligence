@@ -394,7 +394,7 @@ def register(app, db: Callable[[], sqlite3.Connection], frontend_dir) -> None:
             last_seen_field = "u.last_seen_at" if presence_available else "NULL"
             now = _utcnow()
             users = [dict(row) for row in conn.execute(
-                "SELECT u.id,u.email,u.display_name,u.role,u.active,u.is_superuser,u.assigned_dataset_id,u.created_at,u.last_login_at,"
+                "SELECT u.id,u.email,u.display_name,u.role,u.active,u.is_superuser,u.assigned_dataset_id,u.created_at,u.last_login_at,u.profile_image,"
                 f"{last_seen_field} AS last_seen_at, "
                 "EXISTS(SELECT 1 FROM auth_sessions s WHERE s.user_id=u.id AND s.expires_at>?) AS has_session "
                 "FROM users u ORDER BY u.display_name,u.email", (now.isoformat(),),
