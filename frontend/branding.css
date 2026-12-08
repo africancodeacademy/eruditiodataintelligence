@@ -2614,12 +2614,34 @@ html body.assistant-open #eruditioNavigation #sidebarAddRecord {
 }
 
 /* Administrator creation and directory share equal columns. */
-html body #utilityModal .administrator-columns {
-  display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:32px; margin-top:22px;
+body:has(#utilityModal:not(.hidden) #adminCreateForm) { overflow:hidden; }
+html body #utilityModal:has(#adminCreateForm) { padding:0!important; overflow:hidden!important; }
+html body #utilityModal#utilityModal .modal-card:has(#adminCreateForm) {
+  position:fixed!important; inset:0!important; width:100vw!important; max-width:none!important;
+  height:100dvh!important; max-height:none!important; min-height:0!important;
+  margin:0!important; padding:28px 32px!important; border:0!important; border-radius:0!important;
+  display:flex!important; flex-direction:column!important; overflow:hidden!important;
 }
-html body #utilityModal .administrator-columns > section { min-width:0; }
+html body #utilityModal .modal-card:has(#adminCreateForm) > :is(.section-label,h2) { flex-shrink:0; }
+html body #utilityModal .modal-card:has(#adminCreateForm) > h2 { margin:8px 0 16px; padding-right:40px; }
+html body #utilityModal .modal-card:has(#adminCreateForm) #utilityBody {
+  display:flex; flex-direction:column; flex:1 1 auto; min-height:0; overflow:hidden;
+}
+html body #utilityModal .modal-card:has(#adminCreateForm) #utilityBody > p { flex-shrink:0; margin:0; }
+html body #utilityModal .administrator-columns {
+  display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); grid-template-rows:minmax(0,1fr);
+  flex:1 1 auto; min-height:0; gap:32px; margin-top:22px;
+}
+html body #utilityModal .administrator-columns > section {
+  display:flex; flex-direction:column; min-width:0; min-height:0; height:auto!important;
+  margin:0!important; padding:0!important; border:0!important; border-radius:0!important;
+  background:transparent!important; box-shadow:none!important;
+}
+html body #utilityModal .administrator-columns .administrator-create { overflow-y:auto; padding-right:8px!important; }
+html body #utilityModal .administrator-columns .administrator-directory { border-left:1px solid #eaecf0!important; padding-left:32px!important; overflow:hidden; }
+html body #utilityModal .administrator-directory > :not(#administratorList) { flex-shrink:0; }
+html body #utilityModal #administratorList { flex:1 1 auto; min-height:0; overflow-y:auto; padding-right:8px; }
 html body #utilityModal .administrator-columns h3 { margin:0 0 18px; color:#101828; font-size:17px; }
-html body #utilityModal .administrator-directory { border-left:1px solid #eaecf0; padding-left:32px; }
 html body #utilityModal .administrator-presence-note { margin:0 0 16px; color:#667085; font:400 12px/18px Inter,sans-serif; }
 html body #utilityModal .administrator-entry { padding:16px 0; border-bottom:1px solid #eaecf0; }
 html body #utilityModal .administrator-entry:first-child { padding-top:0; }
@@ -2634,8 +2656,12 @@ html body #utilityModal .administrator-entry small { color:#667085; font-size:12
 html body #utilityModal #administratorListStatus { color:#b42318; font-size:13px; }
 html body #utilityModal #administratorListStatus:empty { display:none; }
 @media(max-width:760px) {
-  html body #utilityModal .administrator-columns { grid-template-columns:minmax(0,1fr); gap:24px; }
-  html body #utilityModal .administrator-directory { border-left:0; border-top:1px solid #eaecf0; padding:24px 0 0; }
+  html body #utilityModal#utilityModal .modal-card:has(#adminCreateForm) { padding:22px 20px!important; }
+  html body #utilityModal .modal-card:has(#adminCreateForm) #utilityBody { overflow-y:auto; }
+  html body #utilityModal .administrator-columns { flex:0 0 auto; grid-template-columns:minmax(0,1fr); grid-template-rows:auto; gap:24px; }
+  html body #utilityModal .administrator-columns .administrator-directory { border-left:0!important; border-top:1px solid #eaecf0!important; padding:24px 0 0!important; overflow:visible; }
+  html body #utilityModal .administrator-columns .administrator-create { overflow:visible; }
+  html body #utilityModal #administratorList { overflow:visible; }
 }
 
 #exportBtn { transition: background-color .18s ease, box-shadow .18s ease, transform .18s ease; }
