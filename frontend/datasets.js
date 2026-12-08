@@ -64,6 +64,14 @@
   deleteDatasetButton.id = 'deleteDatasetBtn';
   deleteDatasetButton.className = 'secondary-btn danger';
   deleteDatasetButton.textContent = 'Delete dataset';
+  const renameDatasetButton = document.createElement('button');
+  renameDatasetButton.type = 'button';
+  renameDatasetButton.id = 'renameDatasetBtn';
+  renameDatasetButton.className = 'secondary-btn';
+  renameDatasetButton.textContent = 'Rename';
+  renameDatasetButton.setAttribute('aria-label', 'Rename selected dataset');
+  renameDatasetButton.disabled = true;
+  picker.append(renameDatasetButton);
   const status = document.createElement('p');
   status.id = 'datasetStatus';
   status.setAttribute('role', 'status');
@@ -104,6 +112,8 @@
   };
   const renderSelector = () => {
     const user = window.authUser;
+    renameDatasetButton.hidden = user?.role === 'data_capturer';
+    renameDatasetButton.disabled = !selected || !datasets.some(dataset => dataset.id === selected);
     const assignedIds = user?.assigned_dataset_ids || (user?.assigned_dataset_id ? [user.assigned_dataset_id] : []);
     const available = user?.role === 'data_capturer'
       ? datasets.filter(dataset => assignedIds.includes(dataset.id))
@@ -159,6 +169,51 @@
       renderSelector();
     }).catch(() => {});
   });
+  const renameDialog = document.createElement('dialog');
+  renameDialog.className = 'dataset-rename-dialog';
+  renameDialog.setAttribute('aria-labelledby', 'renameDatasetTitle');
+  renameDialog.innerHTML = '<form><h2 id="renameDatasetTitle">Rename dataset</h2><label for="renameDatasetName">Dataset name</label><input id="renameDatasetName" name="name" maxlength="120" required autocomplete="off"><p class="rename-error" role="alert"></p><div class="editor-actions"><button type="button" class="secondary-btn" data-rename-cancel>Cancel</button><button type="submit" class="primary-btn">Save name</button></div></form>';
+  document.body.append(renameDialog);
+  const renameForm = renameDialog.querySelector('form');
+  const renameInput = renameDialog.querySelector('input');
+  const renameError = renameDialog.querySelector('.rename-error');
+  const renameSave = renameDialog.querySelector('[type="submit"]');
+  let renameTarget = null;
+  renameDialog.querySelector('[data-rename-cancel]').onclick = () => renameDialog.close();
+  renameDatasetButton.onclick = async () => {
+    await window.datasetReady;
+    const target = datasets.find(dataset => dataset.id === selected);
+    if (!target) return;
+    renameTarget = target.id;
+    renameInput.value = target.name;
+    renameError.textContent = '';
+    renameDialog.showModal();
+    renameInput.focus();
+    renameInput.select();
+  };
+  renameForm.onsubmit = async event => {
+    event.preventDefault();
+    const name = renameInput.value.trim();
+    if (!name) { renameError.textContent = 'Enter a dataset name.'; renameInput.focus(); return; }
+    if (renameSave.disabled) return;
+    renameSave.disabled = true;
+    renameError.textContent = '';
+    try {
+      const renamed = await readJSON(`/api/datasets/${encodeURIComponent(renameTarget)}`, {
+        method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({name}),
+      });
+      datasets = datasets.map(dataset => dataset.id === renamed.id ? renamed : dataset);
+      renderSelector();
+      document.querySelectorAll('select').forEach(dropdown => {
+        for (const option of dropdown.options) {
+          if (option.value === renamed.id) option.textContent = renamed.name;
+        }
+      });
+      renameDialog.close();
+      status.textContent = 'Dataset renamed.';
+    } catch (error) { renameError.textContent = error.message; }
+    finally { renameSave.disabled = false; }
+  };
   selector.onchange = () => changeDataset(selector.value);
   deleteDatasetButton.onclick = async () => {
     await window.datasetReady;

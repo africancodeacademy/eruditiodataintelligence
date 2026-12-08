@@ -458,6 +458,19 @@ def create_dataset(payload: DatasetCreate):
         conn.execute("INSERT INTO datasets(id,name,created_at) VALUES (:id,:name,:created_at)", dataset)
     return dataset
 
+@app.put("/api/datasets/{dataset_id}")
+def rename_dataset(dataset_id: str, payload: DatasetCreate):
+    name = payload.name.strip()
+    if not name:
+        raise HTTPException(422, "Enter a dataset name")
+    with db() as conn:
+        row = conn.execute(
+            "UPDATE datasets SET name=? WHERE id=? RETURNING id,name,created_at", (name, dataset_id),
+        ).fetchone()
+        if not row:
+            raise HTTPException(404, "Dataset not found")
+        return dict(row)
+
 @app.delete("/api/datasets/{dataset_id}")
 def delete_dataset(dataset_id: str):
     require_dataset(dataset_id)

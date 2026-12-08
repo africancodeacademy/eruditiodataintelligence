@@ -736,6 +736,31 @@ class DatasetTests(unittest.TestCase):
         self.assertEqual(len(self.rows("default")), 1)
         self.assertEqual(len(self.rows(self.other)), 1)
 
+    def test_rename_uploaded_dataset_preserves_records_and_imports(self):
+        uploaded = self.upload(self.other)
+        before_rows = self.rows(self.other)
+        before_imports = main.imports(self.other)
+        before_dataset = main.require_dataset(self.other)
+        renamed = main.rename_dataset(self.other, main.DatasetCreate(name="  Renamed programme  "))
+        self.assertEqual(renamed, {**before_dataset, "name": "Renamed programme"})
+        self.assertEqual(main.require_dataset(self.other)["name"], "Renamed programme")
+        self.assertEqual(self.rows(self.other), before_rows)
+        self.assertEqual(main.imports(self.other), before_imports)
+        self.assertEqual(main.import_detail(uploaded["id"], self.other)["status"], "completed")
+        self.assertEqual(main.require_dataset("default")["name"], "Financial Education Trainning")
+        main.init_db()
+        self.assertEqual(main.require_dataset(self.other)["name"], "Renamed programme")
+
+    def test_rename_rejects_blank_names_and_unknown_datasets(self):
+        before = main.require_dataset(self.other)
+        with self.assertRaises(HTTPException) as error:
+            main.rename_dataset(self.other, main.DatasetCreate(name="   "))
+        self.assertEqual(error.exception.status_code, 422)
+        self.assertEqual(main.require_dataset(self.other), before)
+        with self.assertRaises(HTTPException) as error:
+            main.rename_dataset("missing", main.DatasetCreate(name="Renamed"))
+        self.assertEqual(error.exception.status_code, 404)
+
     def test_unknown_dataset_and_blank_names_are_rejected(self):
         with self.assertRaises(HTTPException):
             main.stats("unknown")
