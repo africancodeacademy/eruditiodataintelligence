@@ -2622,12 +2622,12 @@ html body #utilityModal#utilityModal .modal-card:has(#adminCreateForm) {
   margin:0!important; padding:28px 32px!important; border:0!important; border-radius:0!important;
   display:flex!important; flex-direction:column!important; overflow:hidden!important;
 }
-html body #utilityModal .modal-card:has(#adminCreateForm) > :is(.section-label,h2) { flex-shrink:0; }
+html body #utilityModal .modal-card:has(#adminCreateForm) > :is(.section-label,h2) { flex-shrink:0; max-width:calc(50% - 16px); }
 html body #utilityModal .modal-card:has(#adminCreateForm) > h2 { margin:8px 0 16px; padding-right:40px; }
 html body #utilityModal .modal-card:has(#adminCreateForm) #utilityBody {
   display:flex; flex-direction:column; flex:1 1 auto; min-height:0; overflow:hidden;
 }
-html body #utilityModal .modal-card:has(#adminCreateForm) #utilityBody > p { flex-shrink:0; margin:0; }
+html body #utilityModal .modal-card:has(#adminCreateForm) #utilityBody > p { flex-shrink:0; margin:0; max-width:calc(50% - 16px); }
 html body #utilityModal .administrator-columns {
   display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); grid-template-rows:minmax(0,1fr);
   flex:1 1 auto; min-height:0; gap:32px; margin-top:22px;
@@ -2638,7 +2638,11 @@ html body #utilityModal .administrator-columns > section {
   background:transparent!important; box-shadow:none!important;
 }
 html body #utilityModal .administrator-columns .administrator-create { overflow-y:auto; padding-right:8px!important; }
-html body #utilityModal .administrator-columns .administrator-directory { border-left:1px solid #eaecf0!important; padding-left:32px!important; overflow:hidden; }
+html body #utilityModal .administrator-columns .administrator-directory {
+  position:absolute; top:28px; bottom:28px; left:calc(50% + 16px); right:32px;
+  border-left:1px solid #eaecf0!important; padding-left:32px!important; overflow:hidden;
+}
+html body #utilityModal #administratorListTitle { padding-right:28px!important; }
 html body #utilityModal .administrator-directory > :not(#administratorList) { flex-shrink:0; }
 html body #utilityModal #administratorList { flex:1 1 auto; min-height:0; overflow-y:auto; padding-right:8px; }
 html body #utilityModal .administrator-columns > section > h3 {
@@ -2676,9 +2680,11 @@ html body #utilityModal #administratorListStatus { color:#b42318; font-size:13px
 html body #utilityModal #administratorListStatus:empty { display:none; }
 @media(max-width:760px) {
   html body #utilityModal#utilityModal .modal-card:has(#adminCreateForm) { padding:22px 20px!important; }
+  html body #utilityModal .modal-card:has(#adminCreateForm) > :is(.section-label,h2),
+  html body #utilityModal .modal-card:has(#adminCreateForm) #utilityBody > p { max-width:none; }
   html body #utilityModal .modal-card:has(#adminCreateForm) #utilityBody { overflow-y:auto; }
   html body #utilityModal .administrator-columns { flex:0 0 auto; grid-template-columns:minmax(0,1fr); grid-template-rows:auto; gap:24px; }
-  html body #utilityModal .administrator-columns .administrator-directory { border-left:0!important; border-top:1px solid #eaecf0!important; padding:24px 0 0!important; overflow:visible; }
+  html body #utilityModal .administrator-columns .administrator-directory { position:static; border-left:0!important; border-top:1px solid #eaecf0!important; padding:24px 0 0!important; overflow:visible; }
   html body #utilityModal .administrator-columns .administrator-create { overflow:visible; }
   html body #utilityModal #administratorList { overflow:visible; }
 }
